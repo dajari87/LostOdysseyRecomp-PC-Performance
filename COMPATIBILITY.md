@@ -21,7 +21,9 @@ All three builds target Windows 10 and Windows 11 (64-bit) and require a modern 
 
 Available options depend on your GPU and driver. CPU selection is independent of graphics settings.
 
-## Direct3D 12 crash diagnostics
+## Direct3D 12 options & crash diagnostics
+
+On discrete GPUs with Windows 11 / driver support for `D3D12_HEAP_TYPE_GPU_UPLOAD`, the Direct3D 12 backend automatically places the vertex arena and upload ring in `GPU_UPLOAD` memory to cut system-memory usage and improve performance (falling back automatically to standard `UPLOAD` memory on older systems or integrated GPUs). Set `LO_D3D12_GPU_UPLOAD=0` to force standard `UPLOAD` heaps.
 
 To collect extra diagnostics after a GPU device loss, set the environment variable `LO_D3D12_DRED=1` before launching the game. Remove it and restart after troubleshooting. The debug log setting is independent.
 

@@ -1,5 +1,23 @@
 # PC Performance Edition changes
 
+## v1.2.0-pc-perf.3
+
+- **Direct3D 12 major overhaul (best D3D12):**
+  - Enabled native `D3D12_HEAP_TYPE_GPU_UPLOAD` on discrete GPUs with Windows 11 / `D3D12_SDK_VERSION >= 610` OPTIONS16 support, placing both the vertex arena and upload ring in `GPU_UPLOAD` memory with automatic fallback to `UPLOAD` on older systems or integrated GPUs (`LO_D3D12_GPU_UPLOAD=0` opts out). Cuts system memory usage from **1,445 MiB → 165 MiB** (`-88.6%`).
+  - Batched contiguous `ID3D12GraphicsCommandList::ResolveQueryData` calls into `pendingQueryResolves` (flushed at command-list end / `video::EndGpuCommands()`), eliminating per-draw query drains on AMD D3D12 occlusion passes (**13× faster** occlusion pass, **-0.97 ms** unprobed GPU time).
+  - Updated `pc-d3d12.patch` so the Plume changes stay reproducible from a fresh checkout.
+- **Shared Vulkan + Direct3D 12 shader fix (`shift_exact`):**
+  - Replaced `XeGammaToLinear()`'s `trunc()` path with a bit-exact branchless convex-`max` + integer-shift decode, added an `(info & 0xAAu)` fast-skip, and scalarized `XeDecodeTexture()` channel decoding.
+  - Rebuilt and hosted matching portable shader packs (`portable_vk-47b60e3ca36f71d2.lospv` and `portable_dx12-c44c7205fb17cf9e.lospd`) plus `pipelines_corpus-183df2d935260e33.bin` under this fork's `shader-packs` prerelease.
+- **Strictly opt-in GitHub integration:**
+  - Re-pointed `LO_UPDATE_REPOSITORY`, shader-pack downloads, and `publish_shader_packs.py` from `freefrank/LostOdysseyRecomp` to `dajari87/LostOdysseyRecomp-PC-Performance`.
+  - Flipped `automaticUpdates` defaults to `false` and enforced zero startup GitHub requests by default: shader-pack downloads only run when chosen in **Settings → Shader bundle → Download again** or with `LO_SHADER_PACK_DOWNLOAD=offer|1`.
+- **Fresh renderer PGO (0 warnings)** trained across Vulkan and D3D12 gameplay and applied to all three CPU targets (`AVX2`, `Zen 4`, `Compatibility`).
+- **Uhra Main Street PresentMon 2.6.1 (4K internal → 1440p, 4× shadows, 7800X3D + RX 9070 XT):**
+  - D3D12 uncapped: **131.4 FPS → 236.2 FPS** (`+79.8%`, `GPUMean 7.589 → 4.028 ms`, `GPUP99 4.270 ms`, `165 MiB` sysmem).
+  - Vulkan uncapped: **30.1 FPS (warm) → 230.1 FPS** (`7.6×`, `GPUMean 33.179 → 4.014 ms`, `149.2 FPS` 1% low, `288 MiB` sysmem).
+  - Locked **120.0 FPS** (`117.7 FPS` 1% low, `0` frames > 16.7 ms) on both APIs at the 120 FPS cap.
+
 ## v1.2.0-pc-perf.2
 
 - Added optional **Strategic Hard Mode** and adaptive **Dynamic Hard** under **Settings → Gameplay → Difficulty** (`Normal` / `Hard` / `Dynamic Hard`, defaults to `Normal` — original Xbox 360 balance). Includes progressive Disc 1–4 enemy scaling, targeted boss tuning, Lv 85+ superboss exemptions, party-only anti-cheese rules, and the *Persistence* mid-battle equipment-swap fix. See [HARD_MODE.md](HARD_MODE.md).

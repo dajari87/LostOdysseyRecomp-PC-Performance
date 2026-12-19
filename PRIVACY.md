@@ -1,10 +1,17 @@
 # Player privacy
 
-The Windows player works offline. It has no application updater, telemetry, Discord presence or log uploader. Pipeline recipes are bundled locally.
+The Windows PC Performance Edition runs offline by default. Application auto-updating, telemetry, Discord presence and log uploading are disabled/omitted, and pipeline recipes are bundled locally.
 
-If a matching shader pack is missing, you can accept a download at startup or decline and prepare shaders locally. You can also choose **Shader bundle → Download again** in Settings. By default, the player checks `index.json` **before showing the offer**. Declining skips the pack download. Accepting or requesting a redownload fetches the matching pack, if available. Both files come from the [freefrank/LostOdysseyRecomp shader-packs release](https://github.com/freefrank/LostOdysseyRecomp/releases/tag/shader-packs). GitHub and its download servers receive your IP address and normal HTTP request information. The player matches the pack locally and does not upload game files or saves.
+GitHub shader-pack downloads are **strictly opt-in** — no network request is made on startup unless you explicitly request it:
 
-Set `LO_SHADER_PACK_DOWNLOAD=0` to disable requests or `1` to automatically fetch missing packs. Developers can override the index address with `LO_SHADER_PACK_INDEX_URL`. Build with `-DLO_ENABLE_UPSTREAM_SHADER_PACKS=OFF` to remove download support entirely.
+- Choose **Settings → Shader bundle → Download again** in the game to download the matching pack for your active renderer (Vulkan or Direct3D 12).
+- Or set `LO_SHADER_PACK_DOWNLOAD=offer` to prompt at startup when a matching pack is missing, or `LO_SHADER_PACK_DOWNLOAD=1` to download automatically.
+
+When opted in, both `index.json` and the matching pack come from the [dajari87/LostOdysseyRecomp-PC-Performance shader-packs release](https://github.com/dajari87/LostOdysseyRecomp-PC-Performance/releases/tag/shader-packs). GitHub and its download servers receive your IP address and normal HTTP request information. The player matches and SHA-256-verifies the pack locally and does not upload game files or saves.
+
+Set `LO_SHADER_PACK_DOWNLOAD=0` to block even opt-in checks. Developers can override the index address with `LO_SHADER_PACK_INDEX_URL`. Build with `-DLO_ENABLE_UPSTREAM_SHADER_PACKS=OFF` to remove download support entirely.
+
+`LO_UPDATE_REPOSITORY` also defaults to `dajari87/LostOdysseyRecomp-PC-Performance` and `automatic_updates` defaults to `0` (off) for builds that enable the updater.
 
 The installer reads local media and writes the selected content to a local destination. A custom path is recorded in game-path.txt.
 

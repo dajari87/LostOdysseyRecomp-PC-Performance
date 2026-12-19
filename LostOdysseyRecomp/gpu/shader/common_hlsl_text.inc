@@ -143,14 +143,14 @@ float4 XeConst(int index)
 }
 
 // Xbox 360 piecewise gamma decode, as used by Xenia's PWLGammaToLinear.
+// Bit-exact branchless convex-max + integer-shift form (avoids trunc/floor slow path on D3D12).
 float XeGammaToLinear(float gamma)
 {
     gamma = saturate(gamma);
-    float scale = gamma >= (192.0 / 255.0) ? 8.0 :
-        (gamma >= (96.0 / 255.0) ? 4.0 : (gamma >= (64.0 / 255.0) ? 2.0 : 1.0));
-    float offset = scale == 8.0 ? -1024.0 : (scale == 4.0 ? -256.0 : (scale == 2.0 ? -64.0 : 0.0));
-    float decoded = gamma * (255.0 * scale) + offset;
-    return (decoded + trunc(decoded * (scale / 1024.0))) / 1023.0;
+    float d = max(max(gamma * 255.0, gamma * 510.0 - 64.0),
+                  max(gamma * 1020.0 - 256.0, gamma * 2040.0 - 1024.0));
+    uint u = uint(d);
+    return (d + float(u >> (8u - (u >> 9u)))) * (1.0 / 1023.0);
 }
 
 float4 XeDecodeTexture(float4 value, uint info)
@@ -159,13 +159,16 @@ float4 XeDecodeTexture(float4 value, uint info)
     // SPIR-V gets the R/B swap of a resolved texture from its image view.
     if (info & (1u << 20)) value = value.bgra;
 #endif
-    // Signed float formats already arrive signed from the host resource.
-    // Gamma and unsigned-bias operate on source channels, before swizzling.
-    [unroll] for (uint i = 0; i < 4; ++i)
+    // Signed float formats (1) and unsigned (0) need no decode; only bias (2) and gamma (3) set bit 1.
+    if ((info & 0xAAu) != 0u)
     {
-        uint sign = (info >> (i * 2)) & 3u;
-        if (sign == 3u) value[i] = XeGammaToLinear(value[i]);
-        else if (sign == 2u) value[i] = value[i] * 2.0 - 1.0;
+        uint s0 = info & 3u, s1 = (info >> 2) & 3u, s2 = (info >> 4) & 3u, s3 = (info >> 6) & 3u;
+        float x = value.x, y = value.y, z = value.z, w = value.w;
+        if (s0 == 3u) x = XeGammaToLinear(x); else if (s0 == 2u) x = x * 2.0 - 1.0;
+        if (s1 == 3u) y = XeGammaToLinear(y); else if (s1 == 2u) y = y * 2.0 - 1.0;
+        if (s2 == 3u) z = XeGammaToLinear(z); else if (s2 == 2u) z = z * 2.0 - 1.0;
+        if (s3 == 3u) w = XeGammaToLinear(w); else if (s3 == 2u) w = w * 2.0 - 1.0;
+        value = float4(x, y, z, w);
     }
     float4 result;
     [unroll] for (uint j = 0; j < 4; ++j)

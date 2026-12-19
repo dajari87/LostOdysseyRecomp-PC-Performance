@@ -343,12 +343,14 @@ if(WIN32)
         ${LO_RUNTIME_ROOT}/updater/update.cpp
         ${LO_RUNTIME_ROOT}/updater/stage.cpp
         ${LO_RUNTIME_ROOT}/updater/apply.cpp)
-    add_executable(LoSecurityHardeningTest EXCLUDE_FROM_ALL
-        ${CMAKE_SOURCE_DIR}/tools/tests/security_hardening_test.cpp
-        ${LO_RUNTIME_ROOT}/modding/gltf_reader.cpp ${LO_UPDATER_TRANSACTION_SOURCES})
-    target_include_directories(LoSecurityHardeningTest PRIVATE ${LO_RUNTIME_ROOT})
-    target_compile_features(LoSecurityHardeningTest PRIVATE cxx_std_20)
-    target_compile_definitions(LoSecurityHardeningTest PRIVATE NOMINMAX)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/tools/tests/security_hardening_test.cpp")
+        add_executable(LoSecurityHardeningTest EXCLUDE_FROM_ALL
+            ${CMAKE_SOURCE_DIR}/tools/tests/security_hardening_test.cpp
+            ${LO_RUNTIME_ROOT}/modding/gltf_reader.cpp ${LO_UPDATER_TRANSACTION_SOURCES})
+        target_include_directories(LoSecurityHardeningTest PRIVATE ${LO_RUNTIME_ROOT})
+        target_compile_features(LoSecurityHardeningTest PRIVATE cxx_std_20)
+        target_compile_definitions(LoSecurityHardeningTest PRIVATE NOMINMAX)
+    endif()
     add_executable(LoUpdaterHttpFailureTest EXCLUDE_FROM_ALL
         ${CMAKE_SOURCE_DIR}/tools/tests/updater_http_failure_test.cpp ${LO_UPDATER_TRANSACTION_SOURCES})
     target_include_directories(LoUpdaterHttpFailureTest PRIVATE ${LO_RUNTIME_ROOT})
@@ -766,7 +768,9 @@ target_include_directories(LoDepthClearLayoutTest PRIVATE ${LO_RUNTIME_ROOT})
 target_compile_features(LoDepthClearLayoutTest PRIVATE cxx_std_20)
 
 add_executable(LoPendingClearTest EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/tests/pending_clear_test.cpp)
-lo_add_header_test(LoFinalClearCompactionTest ${CMAKE_SOURCE_DIR}/tools/tests/final_clear_compaction_test.cpp)
+if(EXISTS "${CMAKE_SOURCE_DIR}/tools/tests/final_clear_compaction_test.cpp")
+    lo_add_header_test(LoFinalClearCompactionTest ${CMAKE_SOURCE_DIR}/tools/tests/final_clear_compaction_test.cpp)
+endif()
 target_include_directories(LoPendingClearTest PRIVATE ${LO_RUNTIME_ROOT})
 target_compile_features(LoPendingClearTest PRIVATE cxx_std_20)
 

@@ -1721,6 +1721,7 @@ namespace gpu::video
                 StopGpuWork(submission::VulkanState::InvalidState); return false;
             }
             native->invalidateCachedNativeState();
+            native->pendingQueryResolves.clear();
             native->resetRootBindingStats();
             HRESULT result = native->commandAllocator->Reset();
             if (SUCCEEDED(result)) result = native->d3d->Reset(native->commandAllocator, nullptr);
@@ -1748,6 +1749,7 @@ namespace gpu::video
                 StopGpuWork(submission::VulkanState::InvalidState); return false;
             }
             native->resetSamplePositions();
+            native->flushPendingQueryResolves();
             const HRESULT result = native->d3d->Close();
             native->open = false;
             native->invalidateCachedNativeState();

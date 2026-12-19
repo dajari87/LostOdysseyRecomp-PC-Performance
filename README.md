@@ -7,16 +7,23 @@ An unofficial Windows x64 fork of **[freefrank’s Lost Odyssey Recomp](https://
 ## Project aims
 
 - **Higher PC performance.** Lower CPU and graphics driver overhead across both Vulkan and Direct3D 12, fewer frame-time hitches, faster shader startup, and instant exit to desktop.
-- **Less online integration.** No auto-updater, no telemetry, no Discord Rich Presence, and no log uploaders. Works completely offline, or optionally offers a one-time download of [freefrank’s upstream shader packs](https://github.com/freefrank/LostOdysseyRecomp/releases/tag/shader-packs) on first launch so you don’t have to compile shaders locally. [Privacy details](PRIVACY.md)
+- **Less online integration.** No auto-updater, no telemetry, no Discord Rich Presence, and no log uploaders. Works completely offline by default — **zero GitHub requests on startup**. Shader-pack downloads from this fork’s [shader-packs release](https://github.com/dajari87/LostOdysseyRecomp-PC-Performance/releases/tag/shader-packs) are strictly **opt-in** via **Settings → Shader bundle → Download again** (or `LO_SHADER_PACK_DOWNLOAD=offer|1`). [Privacy details](PRIVACY.md)
 - **Automatic CPU optimization.** One launcher (**LostOdysseyRecomp.exe**) detects your CPU at startup and runs the best build for your hardware: AMD Zen 4 (AVX-512), AVX2 (`x86-64-v3`), or Compatibility (`x86-64-v2`).
 - **Modern graphics & upstream features.** Keeps NVIDIA DLSS, AMD FSR, and Intel XeSS upscaling and frame generation on supported GPUs, high frame-rate modes (30, 60, 90, and 120 FPS), the multi-disc/DLC importer, and mod support.
 - **Optional Strategic Hard Mode & Dynamic Hard (testing).** Choose **Normal**, **Hard**, or adaptive **Dynamic Hard** under **Settings → Gameplay → Difficulty** for a smoother Disc 1–4 challenge curve, boss-specific tuning, and anti-cheese rules (Normal stays 100% vanilla). [Hard Mode guide](HARD_MODE.md)
 
 ## How the renderer is faster
 
-![Uhra Main Street A/B Benchmark — Stock FreeFrank v1.2.0 vs PC Performance v1.2.0-pc-perf.1](assets/pc-performance/uhra-main-street-ab-benchmark.png)
+![Uhra Main Street A/B Benchmark — FreeFrank v1.2.0 vs PC Performance v1.2.0-pc-perf.3](assets/pc-performance/uhra-main-street-ab-benchmark.png)
 
-*60-second identical walk through Uhra Main Street (4K internal → 1440p borderless output, Vulkan, 120 FPS target, 4× shadows, 16× AF, warm caches, no mods, measured externally with Intel PresentMon 2.6.1 on Ryzen 7 7800X3D + Radeon RX 9070 XT). Similar city-scene gains also hold across other cities.*
+*45-second steady capture in Uhra Main Street (4K internal → 1440p borderless output, uncapped, 4× shadows, 16× AF, warm caches, no mods, measured externally with Intel PresentMon 2.6.1 on Ryzen 7 7800X3D + Radeon RX 9070 XT). At the 120 FPS cap, both D3D12 (`165 MiB` sysmem) and Vulkan (`288 MiB` sysmem) hold a locked **120.0 FPS** (`117.7 FPS` 1% low, `0` frames > 16.7 ms).*
+
+| Backend (Uncapped 45 s) | Avg FPS | Median | 1% Low | Max ms | `GPUMean` | `GPUP99` | Sysmem |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| FreeFrank `v1.2.0` (Vulkan, warm) | 30.1 | 31.4 | 25.2 | 39.84 | 33.18 ms | 41.49 ms | 288 MiB |
+| FreeFrank `v1.2.0` (D3D12) | 131.4 | 132.0 | 119.0 | 15.27 | 7.59 ms | 7.90 ms | 1,445 MiB |
+| **PC Performance `.3` (Vulkan)** | **230.1** | **240.9** | **149.2** | **11.18** | **4.01 ms** | 7.60 ms | 288 MiB |
+| **PC Performance `.3` (D3D12)** | **236.2** | **247.1** | **151.6** | **9.14** | **4.03 ms** | **4.27 ms** | **165 MiB** |
 
 - **Zero mid-frame occlusion stalls (`Policy::History`):** Defaults to Unreal Engine 3’s previous-frame deferred occlusion path instead of switching to synchronous GPU query readbacks in busy areas, preserving GPU culling while eliminating multi-millisecond mid-frame fence stalls and extra render-pass breaks.
 - **Lower Vulkan command & driver overhead:** Replaces blanket pipeline flushes with tight layout-derived barriers, prevents no-op barriers from breaking active render passes, skips redundant pipeline/viewport/scissor/push-constant/descriptor/dynamic-state binds, batches `vkUpdateDescriptorSets`, and uses 256-set chunked descriptor pools with shared layouts.

@@ -1,5 +1,5 @@
 diff --git a/plume_d3d12.cpp b/plume_d3d12.cpp
-index 29cddfd..14e69f0 100644
+index 29cddfd..629761b 100644
 --- a/plume_d3d12.cpp
 +++ b/plume_d3d12.cpp
 @@ -841,10 +841,19 @@ namespace plume {
@@ -23,9 +23,25 @@ index 29cddfd..14e69f0 100644
 +            sizeFreeBlockMap.erase(blockSizeIt);
 +            offsetFreeBlockMap.erase(blockOffsetIt);
          }
-
+ 
          freeSize -= size;
-@@ -2034,7 +2043,9 @@ namespace plume {
+@@ -1998,6 +2007,7 @@ namespace plume {
+         assert(!open);
+ 
+         invalidateCachedNativeState();
++        pendingQueryResolves.clear();
+         resetRootBindingStats();
+         commandAllocator->Reset();
+         d3d->Reset(commandAllocator, nullptr);
+@@ -2009,6 +2019,7 @@ namespace plume {
+ 
+         // It's required to reset the sample positions before the command list ends.
+         resetSamplePositions();
++        flushPendingQueryResolves();
+ 
+         d3d->Close();
+         open = false;
+@@ -2034,7 +2045,9 @@ namespace plume {
                  resourceBarrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
                  return true;
              }
@@ -36,10 +52,69 @@ index 29cddfd..14e69f0 100644
                  resourceBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
                  resourceBarrier.UAV.pResource = resource;
                  return true;
-@@ -2815,6 +2826,14 @@ namespace plume {
+@@ -2622,17 +2635,44 @@ namespace plume {
+         d3d->DiscardResource(interfaceTexture->d3d, nullptr);
+     }
+ 
++    void D3D12CommandList::queueQueryResolve(const D3D12QueryPool *pool, D3D12_QUERY_TYPE type, uint32_t queryIndex) {
++        const D3D12Buffer *readbackBuffer = static_cast<const D3D12Buffer *>(pool->readbackBuffer.get());
++        if (!pendingQueryResolves.empty()) {
++            PendingQueryResolve &last = pendingQueryResolves.back();
++            if (last.heap == pool->d3d && last.readback == readbackBuffer->d3d && last.type == type &&
++                last.first + last.count == queryIndex) {
++                last.count++;
++                return;
++            }
++        }
++        pendingQueryResolves.push_back({ pool->d3d, readbackBuffer->d3d, type, queryIndex, 1 });
++    }
++
++    void D3D12CommandList::flushPendingQueryResolves() {
++        for (const PendingQueryResolve &r : pendingQueryResolves) {
++            d3d->ResolveQueryData(r.heap, r.type, r.first, r.count, r.readback, uint64_t(r.first) * sizeof(uint64_t));
++        }
++        pendingQueryResolves.clear();
++    }
++
+     void D3D12CommandList::resetQueryPool(const RenderQueryPool *queryPool, uint32_t queryFirstIndex, uint32_t queryCount) {
+-        // Do nothing.
++        if (!pendingQueryResolves.empty()) {
++            const D3D12QueryPool *interfaceQueryPool = static_cast<const D3D12QueryPool *>(queryPool);
++            for (const PendingQueryResolve &r : pendingQueryResolves) {
++                if (r.heap == interfaceQueryPool->d3d) {
++                    flushPendingQueryResolves();
++                    break;
++                }
++            }
++        }
+     }
+ 
+     void D3D12CommandList::writeTimestamp(const RenderQueryPool *queryPool, uint32_t queryIndex) {
+         assert(queryPool != nullptr);
+ 
+         const D3D12QueryPool *interfaceQueryPool = static_cast<const D3D12QueryPool *>(queryPool);
+-        const D3D12Buffer *readbackBuffer = static_cast<const D3D12Buffer *>(interfaceQueryPool->readbackBuffer.get());
+         d3d->EndQuery(interfaceQueryPool->d3d, D3D12_QUERY_TYPE_TIMESTAMP, queryIndex);
+-        d3d->ResolveQueryData(interfaceQueryPool->d3d, D3D12_QUERY_TYPE_TIMESTAMP, queryIndex, 1, readbackBuffer->d3d, queryIndex * sizeof(uint64_t));
++        queueQueryResolve(interfaceQueryPool, D3D12_QUERY_TYPE_TIMESTAMP, queryIndex);
+     }
+ 
+     void D3D12CommandList::beginOcclusionQuery(const RenderQueryPool *queryPool, uint32_t queryIndex) {
+@@ -2648,9 +2688,8 @@ namespace plume {
+ 
+         const D3D12QueryPool *interfaceQueryPool = static_cast<const D3D12QueryPool *>(queryPool);
+         assert(interfaceQueryPool->occlusion);
+-        const D3D12Buffer *readbackBuffer = static_cast<const D3D12Buffer *>(interfaceQueryPool->readbackBuffer.get());
+         d3d->EndQuery(interfaceQueryPool->d3d, D3D12_QUERY_TYPE_OCCLUSION, queryIndex);
+-        d3d->ResolveQueryData(interfaceQueryPool->d3d, D3D12_QUERY_TYPE_OCCLUSION, queryIndex, 1, readbackBuffer->d3d, queryIndex * sizeof(uint64_t));
++        queueQueryResolve(interfaceQueryPool, D3D12_QUERY_TYPE_OCCLUSION, queryIndex);
+     }
+ 
+     void D3D12CommandList::checkDescriptorHeaps() {
+@@ -2815,6 +2854,14 @@ namespace plume {
          D3D12_GPU_VIRTUAL_ADDRESS gpuVA = static_cast<const D3D12Buffer*>(bufferReference.ref)->d3d->GetGPUVirtualAddress() + bufferReference.offset;
          const auto& [rootParamIndex, type] = activePipelineLayout->rootDescriptorRootIndicesAndTypes[rootDescriptorIndex];
-
+ 
 +        // A root parameter has exactly one type within a signature. The table
 +        // cache is already cleared on signature changes, resets and SDK handoffs.
 +        auto &bindings = setCompute ? computeRootTables : graphicsRootTables;
@@ -51,7 +126,7 @@ index 29cddfd..14e69f0 100644
          if (setCompute) {
              switch (type) {
              case RenderRootDescriptorType::CONSTANT_BUFFER:
-@@ -2994,7 +3013,6 @@ namespace plume {
+@@ -2994,7 +3041,6 @@ namespace plume {
          if (signalFence != nullptr) {
              D3D12CommandFence *interfaceFence = static_cast<D3D12CommandFence *>(signalFence);
              d3d->Signal(interfaceFence->d3d, interfaceFence->fenceValue);
@@ -59,9 +134,9 @@ index 29cddfd..14e69f0 100644
              interfaceFence->fenceValue++;
          }
      }
-@@ -3003,7 +3021,14 @@ namespace plume {
+@@ -3003,7 +3049,14 @@ namespace plume {
          assert(fence != nullptr);
-
+ 
          D3D12CommandFence *interfaceFence = static_cast<D3D12CommandFence *>(fence);
 -        WaitForSingleObjectEx(interfaceFence->fenceEvent, INFINITE, FALSE);
 +        // Register only on demand. The presentation path arms its own wait.
@@ -73,20 +148,20 @@ index 29cddfd..14e69f0 100644
 +            PLUME_LOG_ERROR("D3D12", "SetEventOnCompletion", LogErrorDomain::HResult, result, "");
 +        }
      }
-
+ 
      // D3D12Buffer
-@@ -3281,6 +3306,9 @@ namespace plume {
-
+@@ -3281,6 +3334,9 @@ namespace plume {
+ 
          const uint8_t *dataBytes = reinterpret_cast<const uint8_t *>(data);
          this->d3d = std::vector(dataBytes, dataBytes + size);
 +        // Shader bytecode is immutable and shared by many pipeline variants.
 +        bytecodeHash = 0xcbf29ce484222325ULL;
 +        for (const uint8_t byte : d3d) bytecodeHash = (bytecodeHash ^ byte) * 0x100000001B3ULL;
      }
-
+ 
      D3D12Shader::~D3D12Shader() { }
-@@ -3512,21 +3540,22 @@ namespace plume {
-
+@@ -3512,21 +3568,22 @@ namespace plume {
+ 
          // Library entries are named after the caller's state key and the shader
          // bytecode, so a translator change never reuses a stale name.
 -        ID3D12PipelineLibrary *library = (desc.cacheKey != 0) ? device->pipelineLibrary : nullptr;
@@ -119,10 +194,10 @@ index 29cddfd..14e69f0 100644
 +            if (library && SUCCEEDED(library->LoadGraphicsPipeline(libraryName, &psoDesc, IID_PPV_ARGS(&d3d)))) {
                  return;
              }
-
-@@ -3534,10 +3563,9 @@ namespace plume {
+ 
+@@ -3534,10 +3591,9 @@ namespace plume {
          }
-
+ 
          const HRESULT res = device->d3d->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&d3d));
 -        if (SUCCEEDED(res) && (library != nullptr)) {
 -            // E_INVALIDARG when another thread stored the same name first.
@@ -132,10 +207,19 @@ index 29cddfd..14e69f0 100644
 +            std::shared_lock lock(device->pipelineLibraryMutex);
 +            if (device->pipelineLibrary) device->pipelineLibrary->StorePipeline(libraryName, d3d);
          }
-
+ 
          if (FAILED(res)) {
-@@ -4525,7 +4553,7 @@ namespace plume {
-
+@@ -4057,7 +4113,7 @@ namespace plume {
+             bool dynamicDepthBiasOption = false;
+             bool gpuUploadHeapOption = false;
+ 
+-#       ifdef PLUME_D3D12_AGILITY_SDK_ENABLED
++#       if defined(PLUME_D3D12_AGILITY_SDK_ENABLED) || (defined(D3D12_SDK_VERSION) && D3D12_SDK_VERSION >= 610)
+             // Check if triangle fan is supported.
+             D3D12_FEATURE_DATA_D3D12_OPTIONS15 d3d12Options15 = {};
+             res = deviceOption->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS15, &d3d12Options15, sizeof(d3d12Options15));
+@@ -4525,7 +4581,7 @@ namespace plume {
+ 
      bool D3D12Device::loadPipelineCache(const void *data, size_t size, bool &accepted) {
          accepted = false;
 -        std::lock_guard<std::mutex> lock(pipelineLibraryMutex);
@@ -143,8 +227,8 @@ index 29cddfd..14e69f0 100644
          if (pipelineLibrary != nullptr) {
              pipelineLibrary->Release();
              pipelineLibrary = nullptr;
-@@ -4555,7 +4583,7 @@ namespace plume {
-
+@@ -4555,7 +4611,7 @@ namespace plume {
+ 
      bool D3D12Device::getPipelineCacheData(std::vector<uint8_t> &data) {
          data.clear();
 -        std::lock_guard<std::mutex> lock(pipelineLibraryMutex);
@@ -152,42 +236,72 @@ index 29cddfd..14e69f0 100644
          if (pipelineLibrary == nullptr) {
              return false;
          }
-@@ -4570,7 +4598,7 @@ namespace plume {
+@@ -4570,7 +4626,7 @@ namespace plume {
      }
-
+ 
      size_t D3D12Device::getPipelineCacheSize() {
 -        std::lock_guard<std::mutex> lock(pipelineLibraryMutex);
 +        std::unique_lock lock(pipelineLibraryMutex);
          return (pipelineLibrary != nullptr) ? pipelineLibrary->GetSerializedSize() : 0;
      }
-
+ 
 diff --git a/plume_d3d12.h b/plume_d3d12.h
-index ba99892..4a32047 100644
+index ba99892..7698918 100644
 --- a/plume_d3d12.h
 +++ b/plume_d3d12.h
 @@ -10,6 +10,7 @@
  #include "plume_render_interface.h"
-
+ 
  #include <map>
 +#include <shared_mutex>
  #include <mutex>
  #include <unordered_map>
-
-@@ -412,6 +413,7 @@ namespace plume {
+ 
+@@ -236,6 +237,16 @@ namespace plume {
+         bool activeScissorValid = false;
+         uint64_t activeRenderTargetsSerial = 0;
+         bool activeRenderTargetsValid = false;
++        struct PendingQueryResolve {
++            ID3D12QueryHeap *heap = nullptr;
++            ID3D12Resource *readback = nullptr;
++            D3D12_QUERY_TYPE type = D3D12_QUERY_TYPE_OCCLUSION;
++            uint32_t first = 0;
++            uint32_t count = 0;
++        };
++        std::vector<PendingQueryResolve> pendingQueryResolves;
++        void queueQueryResolve(const D3D12QueryPool *pool, D3D12_QUERY_TYPE type, uint32_t queryIndex);
++        void flushPendingQueryResolves();
+ 
+         D3D12CommandList(D3D12CommandQueue *queue);
+         ~D3D12CommandList() override;
+@@ -412,6 +423,7 @@ namespace plume {
      };
-
+ 
      struct D3D12Shader : RenderShader {
 +        uint64_t bytecodeHash = 0;
          std::vector<uint8_t> d3d;
          std::string entryPointName;
          D3D12Device *device = nullptr;
-@@ -524,7 +526,8 @@ namespace plume {
+@@ -524,7 +536,8 @@ namespace plume {
          // Persistent pipeline library; its seed data must outlive it.
          ID3D12PipelineLibrary *pipelineLibrary = nullptr;
          std::vector<uint8_t> pipelineLibraryData;
 -        std::mutex pipelineLibraryMutex;
 +        std::shared_mutex pipelineLibraryMutex;
 +        std::mutex pipelineKeyLocks[128];
-
+ 
          D3D12Device(D3D12Interface *renderInterface, const std::string &preferredDeviceName);
          ~D3D12Device() override;
+diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
+index 99c5b28..131c68f 100644
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -2405,7 +2405,7 @@ namespace plume {
+     }
+ 
+ 
+-    // R8: Shared VkDescriptorSetLayout cache + 256-set chunked VkDescriptorPool slabs.
++    // Shared VkDescriptorSetLayout cache + 256-set chunked VkDescriptorPool slabs.
+     struct VulkanSharedDescriptorAllocator {
+         static constexpr uint32_t kSetsPerSlab = 256;
+ 

@@ -2775,6 +2775,28 @@ namespace gpu::renderer
                 if (occlusionHostPolicy) occlusionPolicy = *occlusionHostPolicy;
                 occlusion.SetMode(occlusionPolicy == gpu::occlusion::Policy::Strict ? gpu::occlusion::Mode::Strict :
                     occlusionPolicy == gpu::occlusion::Policy::History ? gpu::occlusion::Mode::History : gpu::occlusion::Mode::Fast);
+                // Prefer D3D12_HEAP_TYPE_GPU_UPLOAD for both uploadRing and vertexArena
+                // on discrete GPUs with OPTIONS16 support; fall back cleanly to UPLOAD.
+                // LO_D3D12_GPU_UPLOAD=0|1|2|3 overrides (0=UPLOAD, 1=arena, 2=both, 3=ring).
+                const int d3d12GpuUploadMode = !vulkan ? []() {
+                    const char* env = getenv("LO_D3D12_GPU_UPLOAD");
+                    if (!env || !*env) return 2;
+                    const int v = atoi(env);
+                    return (v >= 0 && v <= 3) ? v : 2;
+                }() : 0;
+                const bool d3d12GpuUploadSupported = !vulkan && device->getCapabilities().gpuUploadHeap && !device->getCapabilities().uma;
+                bool uploadRingUsesGpuUpload = d3d12GpuUploadSupported && (d3d12GpuUploadMode == 2 || d3d12GpuUploadMode == 3);
+                bool vertexArenaUsesGpuUpload = d3d12GpuUploadSupported && (d3d12GpuUploadMode == 1 || d3d12GpuUploadMode == 2);
+                auto makeUploadDesc = [](uint64_t size, RenderBufferFlags flags, bool gpuUpload) {
+                    RenderBufferDesc desc = RenderBufferDesc::UploadBuffer(size, flags);
+                    if (gpuUpload) desc.heapType = RenderHeapType::GPU_UPLOAD;
+                    return desc;
+                };
+                if (!vulkan) {
+                    LOG_INFO("renderer: D3D12 GPU_UPLOAD mode={} supported={} uma={} vertexArena={} uploadRing={}",
+                        d3d12GpuUploadMode, device->getCapabilities().gpuUploadHeap ? 1 : 0, device->getCapabilities().uma ? 1 : 0,
+                        vertexArenaUsesGpuUpload ? "GPU_UPLOAD" : "UPLOAD", uploadRingUsesGpuUpload ? "GPU_UPLOAD" : "UPLOAD");
+                }
                 for (uint32_t i = 0; i < kGpuSlots; ++i) {
                     auto& g = gpuSlots[i];
                     // Optional: without these pools the command processor keeps its fake counts.
@@ -2802,9 +2824,15 @@ namespace gpu::renderer
                     for (;;) {
                         // A bank's uniform buffer range runs up to 4 KiB past its
                         // offset, so with uboConstants the buffer carries that slack.
-                        g.uploadRing = device->createBuffer(RenderBufferDesc::UploadBuffer(kUploadRingSize + (uboConstants ? kConstantBankRange : 0),
-                            vulkan ? RenderBufferFlag::DEVICE_ADDRESSABLE | RenderBufferFlag::INDEX | RenderBufferFlag::STORAGE |
-                                (uboConstants ? RenderBufferFlag::CONSTANT : RenderBufferFlag::NONE) : RenderBufferFlag::NONE));
+                        const uint64_t ringSize = kUploadRingSize + (uboConstants ? kConstantBankRange : 0);
+                        const RenderBufferFlags ringFlags = vulkan ? RenderBufferFlag::DEVICE_ADDRESSABLE | RenderBufferFlag::INDEX | RenderBufferFlag::STORAGE |
+                                (uboConstants ? RenderBufferFlag::CONSTANT : RenderBufferFlag::NONE) : RenderBufferFlag::NONE;
+                        g.uploadRing = device->createBuffer(makeUploadDesc(ringSize, ringFlags, uploadRingUsesGpuUpload));
+                        if (!g.uploadRing && uploadRingUsesGpuUpload) {
+                            LOG_WARNING("renderer: upload_ring GPU_UPLOAD failed; falling back to UPLOAD");
+                            uploadRingUsesGpuUpload = false;
+                            g.uploadRing = device->createBuffer(makeUploadDesc(ringSize, ringFlags, false));
+                        }
                         if (!g.uploadRing) return InitFailure("upload_ring.create", kUploadRingSize, i);
                         if (!vulkan) break;
                         const uint64_t address = g.uploadRing->getDeviceAddress();
@@ -2815,6 +2843,15 @@ namespace gpu::renderer
                         straddling.push_back(std::move(g.uploadRing));
                     }
                     g.uploadMapped = static_cast<uint8_t*>(g.uploadRing->map());
+                    if (!g.uploadMapped && uploadRingUsesGpuUpload) {
+                        LOG_WARNING("renderer: upload_ring GPU_UPLOAD map failed; falling back to UPLOAD");
+                        uploadRingUsesGpuUpload = false;
+                        const uint64_t ringSize = kUploadRingSize + (uboConstants ? kConstantBankRange : 0);
+                        const RenderBufferFlags ringFlags = vulkan ? RenderBufferFlag::DEVICE_ADDRESSABLE | RenderBufferFlag::INDEX | RenderBufferFlag::STORAGE |
+                                (uboConstants ? RenderBufferFlag::CONSTANT : RenderBufferFlag::NONE) : RenderBufferFlag::NONE;
+                        g.uploadRing = device->createBuffer(makeUploadDesc(ringSize, ringFlags, false));
+                        if (g.uploadRing) g.uploadMapped = static_cast<uint8_t*>(g.uploadRing->map());
+                    }
                     if (!g.uploadMapped) return InitFailure("upload_ring.map", kUploadRingSize, i);
                     g.uploadGeneration = ++uploadGenerations;
                 }
@@ -2832,11 +2869,22 @@ namespace gpu::renderer
                 // Cached index conversions live in the arena too (INDEX).
                 const auto vertexFlags = RenderBufferFlag::STORAGE |
                     (vulkan ? RenderBufferFlag::DEVICE_ADDRESSABLE | RenderBufferFlag::INDEX : RenderBufferFlag::NONE);
-                vertexArena = device->createBuffer(RenderBufferDesc::UploadBuffer(gpu::render_arena::kVertexArenaSize, vertexFlags));
+                vertexArena = device->createBuffer(makeUploadDesc(gpu::render_arena::kVertexArenaSize, vertexFlags, vertexArenaUsesGpuUpload));
+                if (!vertexArena && vertexArenaUsesGpuUpload) {
+                    LOG_WARNING("renderer: vertex_arena GPU_UPLOAD failed; falling back to UPLOAD");
+                    vertexArenaUsesGpuUpload = false;
+                    vertexArena = device->createBuffer(makeUploadDesc(gpu::render_arena::kVertexArenaSize, vertexFlags, false));
+                }
                 if (!vertexArena) return InitFailure("vertex_arena.create", gpu::render_arena::kVertexArenaSize);
                 if (vulkan && !vertexArena->getDeviceAddress())
                     return InitFailure("vertex_arena.device_address");
                 arenaMapped = static_cast<uint8_t*>(vertexArena->map());
+                if (!arenaMapped && vertexArenaUsesGpuUpload) {
+                    LOG_WARNING("renderer: vertex_arena GPU_UPLOAD map failed; falling back to UPLOAD");
+                    vertexArenaUsesGpuUpload = false;
+                    vertexArena = device->createBuffer(makeUploadDesc(gpu::render_arena::kVertexArenaSize, vertexFlags, false));
+                    if (vertexArena) arenaMapped = static_cast<uint8_t*>(vertexArena->map());
+                }
                 if (!arenaMapped) return InitFailure("vertex_arena.map", gpu::render_arena::kVertexArenaSize);
                 readback = device->createBuffer(RenderBufferDesc::ReadbackBuffer(kReadbackSize));
                 if (!readback) return InitFailure("readback.create", kReadbackSize);

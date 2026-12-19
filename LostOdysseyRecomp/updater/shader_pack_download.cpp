@@ -356,6 +356,8 @@ std::string PrepareAtStartup(const StartupRequest &request)
     const char *mode = std::getenv("LO_SHADER_PACK_DOWNLOAD");
     const std::string_view choice = mode ? mode : "";
     if (choice == "0") return "check disabled by LO_SHADER_PACK_DOWNLOAD=0";
+    if (!request.redownload && choice != "1" && choice != "offer")
+        return "check skipped: opt-in only (Settings -> Shader bundle -> Download again, or LO_SHADER_PACK_DOWNLOAD=offer|1)";
     if (std::getenv("LO_HEADLESS")) return "check skipped: headless";
     if (pack::DistributionPacksDisabled() || pack::ConfiguredPackPath())
         return "check skipped: developer shader settings";

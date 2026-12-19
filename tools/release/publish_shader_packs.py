@@ -42,7 +42,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REPOSITORY = "freefrank/LostOdysseyRecomp"
+REPOSITORY = "dajari87/LostOdysseyRecomp-PC-Performance"
 RELEASE_TAG = "shader-packs"
 RENDERERS = {
     # renderer: (asset stem, extension, pack format)

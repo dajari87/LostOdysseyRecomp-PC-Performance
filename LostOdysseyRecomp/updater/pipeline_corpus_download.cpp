@@ -129,6 +129,8 @@ void StartCorpusDownload(bool automaticUpdates, bool redownload)
     const std::string_view choice = mode ? mode : "";
     std::string skipped;
     if (choice == "0") skipped = "check disabled by LO_SHADER_PACK_DOWNLOAD=0";
+    else if (!redownload && choice != "1" && !automaticUpdates)
+        skipped = "check skipped: opt-in only";
     else if (std::getenv("LO_HEADLESS")) skipped = "check skipped: headless";
     else if (const char *corpus = std::getenv("LO_PIPELINE_CORPUS"); corpus && *corpus)
         skipped = "check skipped: LO_PIPELINE_CORPUS is set";
