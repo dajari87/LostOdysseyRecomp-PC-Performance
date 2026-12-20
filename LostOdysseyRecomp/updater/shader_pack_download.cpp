@@ -74,7 +74,7 @@ std::string Mebibytes(uint64_t bytes)
     return text;
 }
 
-enum class Phase { Offer, Downloading, Verifying, Failed, Finished };
+enum class Phase { Offer, Checking, Downloading, Verifying, Failed, Finished };
 
 struct Session
 {
@@ -106,6 +106,7 @@ struct InstallResult
 {
     bool cancelled = false;
     std::string failure; // empty on success
+    uint64_t size = 0;
 };
 
 InstallResult Install(const Job &job, Session &session)
@@ -167,7 +168,7 @@ InstallResult Install(const Job &job, Session &session)
     std::filesystem::rename(temp, target, error);
     if (error) return {false, "could not install " + PathUtf8(target) + ": " + error.message()};
     cleanup.path.clear();
-    return {};
+    return {false, {}, job.entry.size};
 }
 
 using host_ui::PromptWindow;
@@ -246,7 +247,7 @@ void Apply(Session &session, Action action)
         else if (action == Action::Primary || (action == Action::Activate && session.selected == 0))
         {
             session.accepted = true;
-            session.phase = Phase::Downloading;
+            session.phase = Phase::Checking;
         }
         else if (action == Action::Secondary || action == Action::Activate)
         {
@@ -255,6 +256,7 @@ void Apply(Session &session, Action action)
         }
         else if (action == Action::Close) session.phase = Phase::Finished;
         break;
+    case Phase::Checking:
     case Phase::Downloading:
         if (action == Action::Secondary || action == Action::Close) session.cancel = true;
         break;
@@ -315,16 +317,21 @@ void Render(Session &session, host_ui::Rasterizer &r)
     {
         r.DrawString(112, 140, zh ? "没有找到 " + session.label + " 渲染器的预编译着色器。"
                                   : "No precompiled shaders were found for the " + session.label + " renderer.", white, 1.2f);
-        r.DrawString(112, 184, zh ? "现在下载着色器包吗？（" + Mebibytes(session.total) + " MiB）"
-                                  : "Download the shader bundle now? (" + Mebibytes(session.total) + " MiB)", white, 1.2f);
+        r.DrawString(112, 184, zh ? "现在从 GitHub 下载着色器包吗？"
+                                  : "Download the shader bundle from GitHub now?", white, 1.2f);
         int y = DrawWrapped(r, 112, 250, 1056, zh ? "不下载的话，游戏会先在本机编译全部着色器，可能需要几分钟。"
             : "Without it, the game first compiles all of its shaders on this device, which can take several minutes.", muted);
-        DrawWrapped(r, 112, y + 8, 1056, zh ? "选择跳过后，着色器更新之前不会再询问。"
-            : "If you skip, you will not be asked again until the shaders change.", muted);
+        DrawWrapped(r, 112, y + 8, 1056, zh ? "选择跳过后，游戏会保持离线，着色器更新之前不会再询问。"
+            : "If you skip, the game stays offline and will not ask again until the shaders change.", muted);
         host_ui::DrawButton(r, 866, 618, 140, 46, zh ? L"下载 (A)" : L"Download (A)", session.selected == 0);
         host_ui::DrawButton(r, 1022, 618, 140, 46, zh ? L"跳过 (B)" : L"Skip (B)", session.selected == 1);
         break;
     }
+    case Phase::Checking:
+        r.DrawString(112, 140, zh ? "正在检查 " + session.label + " 着色器包……"
+                                  : "Checking GitHub for the " + session.label + " shader bundle...", white, 1.2f);
+        host_ui::DrawButton(r, 1022, 618, 140, 46, zh ? L"取消 (B)" : L"Cancel (B)", true);
+        break;
     case Phase::Downloading:
         r.DrawString(112, 140, zh ? "正在下载 " + session.label + " 着色器包……"
                                   : "Downloading the " + session.label + " shader bundle...", white, 1.2f);
@@ -356,8 +363,6 @@ std::string PrepareAtStartup(const StartupRequest &request)
     const char *mode = std::getenv("LO_SHADER_PACK_DOWNLOAD");
     const std::string_view choice = mode ? mode : "";
     if (choice == "0") return "check disabled by LO_SHADER_PACK_DOWNLOAD=0";
-    if (!request.redownload && choice != "1" && choice != "offer")
-        return "check skipped: opt-in only (Settings -> Shader bundle -> Download again, or LO_SHADER_PACK_DOWNLOAD=offer|1)";
     if (std::getenv("LO_HEADLESS")) return "check skipped: headless";
     if (pack::DistributionPacksDisabled() || pack::ConfiguredPackPath())
         return "check skipped: developer shader settings";
@@ -409,30 +414,44 @@ std::string PrepareAtStartup(const StartupRequest &request)
     // A redownload that does not finish leaves the installed pack in place.
     const auto missing = name + (present ? " pack kept, not downloaded again; " : " pack missing; ");
     const auto indexUrl = IndexUrl(std::getenv("LO_SHADER_PACK_INDEX_URL"));
-    std::string body, error;
-    if (!ReadResponse(indexUrl, MaxIndexBytes, body, error))
-        return missing + "index unavailable: " + error;
-    const auto entries = ParseIndex(body, error);
-    if (!entries) return missing + error;
-    const auto *entry = Select(*entries, name, contractHex);
-    if (!entry) return missing + "none published for contract " + shortContract;
 
-    Job job;
-    job.flavor = *flavor;
-    job.contract = contract;
-    job.entry = *entry;
-    job.url = AssetUrl(indexUrl, entry->file);
-    job.directory = directory;
     Session session;
     session.chinese = request.uiLanguage == 4;
     session.label = std::string(pack::FlavorLabel(*flavor));
-    session.total = entry->size;
     session.keepsInstalled = present;
     InstallResult result;
     std::thread worker;
     const auto start = [&] {
         worker = std::thread([&] {
-            auto outcome = Install(job, session);
+            InstallResult outcome;
+            std::string body, error;
+            if (!ReadResponse(indexUrl, MaxIndexBytes, body, error))
+                outcome = {session.cancel.load(), session.cancel.load() ? std::string("cancelled") : "index unavailable: " + error};
+            else if (session.cancel.load())
+                outcome = {true, "cancelled"};
+            else
+            {
+                const auto entries = ParseIndex(body, error);
+                if (!entries)
+                    outcome = {false, error};
+                else if (const auto *entry = Select(*entries, name, contractHex); !entry)
+                    outcome = {false, "none published for contract " + shortContract};
+                else
+                {
+                    Job job;
+                    job.flavor = *flavor;
+                    job.contract = contract;
+                    job.entry = *entry;
+                    job.url = AssetUrl(indexUrl, entry->file);
+                    job.directory = directory;
+                    {
+                        std::lock_guard lock(session.mutex);
+                        session.total = entry->size;
+                        session.phase = Phase::Downloading;
+                    }
+                    outcome = Install(job, session);
+                }
+            }
             std::lock_guard lock(session.mutex);
             session.cancelled = outcome.cancelled;
             session.failure = outcome.failure;
@@ -447,7 +466,7 @@ std::string PrepareAtStartup(const StartupRequest &request)
     if (unasked)
     {
         session.accepted = true;
-        session.phase = Phase::Downloading;
+        session.phase = Phase::Checking;
         start();
     }
     if (visible)
@@ -500,7 +519,7 @@ std::string PrepareAtStartup(const StartupRequest &request)
     if (!result.failure.empty()) return missing + "download failed: " + result.failure;
     return name + (request.redownload ? " pack downloaded again: " : " pack installed: ") +
            PathUtf8(directory / pack::FileNameOf(*flavor)) + " (" +
-           std::to_string(entry->size) + " bytes, contract " + shortContract + ")";
+           std::to_string(result.size) + " bytes, contract " + shortContract + ")";
 }
 
 namespace

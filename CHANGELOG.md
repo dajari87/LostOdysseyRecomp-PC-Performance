@@ -9,9 +9,9 @@
 - **Shared Vulkan + Direct3D 12 shader fix (`shift_exact`):**
   - Replaced `XeGammaToLinear()`'s `trunc()` path with a bit-exact branchless convex-`max` + integer-shift decode, added an `(info & 0xAAu)` fast-skip, and scalarized `XeDecodeTexture()` channel decoding.
   - Rebuilt and hosted matching portable shader packs (`portable_vk-47b60e3ca36f71d2.lospv` and `portable_dx12-c44c7205fb17cf9e.lospd`) plus `pipelines_corpus-183df2d935260e33.bin` under this fork's `shader-packs` prerelease.
-- **Strictly opt-in GitHub integration:**
+- **Opt-in first-load GitHub integration:**
   - Re-pointed `LO_UPDATE_REPOSITORY`, shader-pack downloads, and `publish_shader_packs.py` from `freefrank/LostOdysseyRecomp` to `dajari87/LostOdysseyRecomp-PC-Performance`.
-  - Flipped `automaticUpdates` defaults to `false` and enforced zero startup GitHub requests by default: shader-pack downloads only run when chosen in **Settings → Shader bundle → Download again** or with `LO_SHADER_PACK_DOWNLOAD=offer|1`.
+  - Flipped `automaticUpdates` defaults to `false` and moved the GitHub `index.json` check behind the first-launch **Download / Skip** prompt: zero GitHub requests are made unless the player chooses **Download** (or triggers **Settings → Shader bundle → Download again** / `LO_SHADER_PACK_DOWNLOAD=1`). Choosing **Skip** stays offline and remembers the choice until shaders change; `LO_SHADER_PACK_DOWNLOAD=0` suppresses the prompt completely.
 - **Fresh renderer PGO (0 warnings)** trained across Vulkan and D3D12 gameplay and applied to all three CPU targets (`AVX2`, `Zen 4`, `Compatibility`).
 - **Uhra Main Street PresentMon 2.6.1 (4K internal → 1440p, 4× shadows, 7800X3D + RX 9070 XT):**
   - D3D12 uncapped: **131.4 FPS → 236.2 FPS** (`+79.8%`, `GPUMean 7.589 → 4.028 ms`, `GPUP99 4.270 ms`, `165 MiB` sysmem).
