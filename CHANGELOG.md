@@ -1,5 +1,21 @@
 # PC Performance Edition changes
 
+## v1.2.3-pc-perf.1 (Windows x64 & Linux x64)
+
+Includes all PC Performance Edition optimizations plus every upstream **`v1.2.3`** bugfix and **DLSS Model K**:
+
+- **Upstream `v1.2.3` fixes & additions:**
+  - **Cutscene voice/picture sync (`#827` / `#772`):** Steps real-time cutscenes at `1 / 1.001` (29.97 vs 30 fps drift) and gently slows the picture (`0.9×`) after an audio stall so voices stay aligned with lip movement.
+  - **Ambient occlusion before fog & effects (`#824` / `#740`):** Multiplies AO onto the lit opaque scene in linear light before the first view-covering alpha draw, fixing white-washed characters during spell buffs, magic attacks, and fog/smoke (also faster when AO is enabled).
+  - **Occlusion query completion fix (`#819` / `#796`):** Finishes `active_` occlusion queries whose batch completes before `END`, eliminating random freezes where the picture stops while audio continues.
+  - **Bloom streak prefilter above 720p (`#822` / `#773`):** Downsamples the `428×242` streak source to guest size so bright lights stay smooth instead of breaking into a grid of dots.
+  - **Scripted walk unstick (`#825` / `#785`):** Frees the player if a scripted walk is blocked (with extra guards against world-origin and clock-reset edge cases).
+  - **Importer BFS discovery (`#820` / `#747`):** Finds discs even when located near folders containing thousands of unrelated files.
+  - **Eleven missing cheat skills (`#756` / `#755`):** Restores missing skills (Auto Shield, Counter Up, Angel Heart, etc.) with compile-time catalog bounds verification.
+  - **DLSS Model K (`#826` / `#807`):** Adds the lighter DLSS preset K option under **Settings → DLSS model** for RTX 20/30 cards.
+- **Fresh 0-warning renderer PGO** retrained across Vulkan and D3D12 gameplay and applied to all three Windows CPU targets (`Zen 4`, `AVX2`, `Compatibility`).
+- **Unified Windows x64 + Linux x64 release** (Linux AppImage + `.tar.gz`, `x86-64-v3 -O3`, `glibc <= 2.35`, automatic FUSE-less fallback).
+
 ## v1.2.0-pc-perf.4 (Linux x64)
 
 - **First official Linux x64 release** (`AppImage` with automatic FUSE-less fallback + `.tar.gz` launcher bundle), built on Ubuntu 22.04 (`glibc <= 2.35`) with Clang 18, `LO_TURBO_PC=ON` (`-march=x86-64-v3 -O3` — works on Steam Deck Zen 2 and all 2013+ Intel / 2015+ AMD CPUs), NVIDIA DLSS 310.9.1, AMD FSR 3.1 Vulkan, and dynamic PipeWire/PulseAudio/ALSA audio.

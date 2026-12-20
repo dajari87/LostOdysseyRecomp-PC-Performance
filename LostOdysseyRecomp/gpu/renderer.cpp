@@ -1570,6 +1570,7 @@ namespace gpu::renderer
             // The game fades the scene with a full-screen colour quad before tone
             // mapping; AO lands on the finished scene copy and would shade the fade
             // colour by the hidden geometry (#237). Fraction of the scene left.
+            uint64_t aoSceneFrame = ~0ull; // Frame whose linear scene already carries AO.
             uint32_t sceneFadeFrame = ~0u;
             float sceneFadeTransmittance = 1;
 #if defined(LO_GPU_PLUME)
@@ -3093,7 +3094,7 @@ namespace gpu::renderer
             std::map<uint32_t, std::unique_ptr<RenderPipeline>> blitPipelines;
             bool bloomPrefilterEnabled = true;
             uint32_t bloomPrefilterLogs = 0;
-            std::unique_ptr<RenderShader> bloomPrefilterPs;
+            std::unique_ptr<RenderShader> bloomPrefilterVs, bloomPrefilterPs;
             std::unique_ptr<RenderPipeline> bloomPrefilterPipeline;
 
             // Reinterprets one EDRAM class as another: pack the source value into the
@@ -3252,10 +3253,13 @@ namespace gpu::renderer
                 blitVs = device->createShader(v.bytecode.data(), v.bytecode.size(), "main", renderFormat);
                 blitPs = device->createShader(f.bytecode.data(), f.bytecode.size(), "main", renderFormat);
                 if (bloomPrefilterEnabled || getenv("LO_TAA_DIAGNOSTIC_REQUEST")) {
+                    auto bloomVertex = xenos::CompileCachedHlsl(bloom_prefilter::VertexShader, "main", "vs_6_0", binaryFormat);
                     auto bloom = xenos::CompileCachedHlsl(bloom_prefilter::PixelShader, "main", "ps_6_0", binaryFormat);
-                    if (bloom.ok)
+                    if (bloomVertex.ok && bloom.ok) {
+                        bloomPrefilterVs = device->createShader(bloomVertex.bytecode.data(), bloomVertex.bytecode.size(), "main", renderFormat);
                         bloomPrefilterPs = device->createShader(bloom.bytecode.data(), bloom.bytecode.size(), "main", renderFormat);
-                    else LOG_WARNING("renderer: bloom prefilter compilation failed: {}", bloom.errors);
+                    }
+                    else LOG_WARNING("renderer: bloom prefilter compilation failed: {}{}", bloomVertex.errors, bloom.errors);
                 }
             }
 
@@ -4243,13 +4247,14 @@ namespace gpu::renderer
 
 #endif
 
+            // Averages src down to its guest size.
             HostTexture* PrefilterBloom(HostTexture& src, RenderTexture* hdrSource = nullptr)
             {
-                if (!bloomPrefilterPs || !blitVs) return nullptr;
+                if (!bloomPrefilterPs || !bloomPrefilterVs) return nullptr;
                 if (!bloomPrefilterPipeline) {
                     RenderGraphicsPipelineDesc desc;
                     desc.pipelineLayout = pipelineLayout.get();
-                    desc.vertexShader = blitVs.get();
+                    desc.vertexShader = bloomPrefilterVs.get();
                     desc.pixelShader = bloomPrefilterPs.get();
                     desc.depthEnabled = false;
                     desc.depthWriteEnabled = false;
@@ -4266,23 +4271,28 @@ namespace gpu::renderer
                 }
                 if (!Begin()) return nullptr;
                 auto& slot = Gpu();
-                if (slot.bloomPrefilterUsed == slot.bloomPrefilterTextures.size()) {
+                const uint32_t width = src.guestWidth, height = src.guestHeight;
+                auto free = std::find_if(slot.bloomPrefilterTextures.begin() + slot.bloomPrefilterUsed,
+                    slot.bloomPrefilterTextures.end(), [&](const auto& t) { return t->width == width && t->height == height; });
+                if (free == slot.bloomPrefilterTextures.end()) {
                     auto dst = std::make_unique<HostTexture>();
-                    dst->width = dst->guestWidth = 1280;
-                    dst->height = dst->guestHeight = 720;
+                    dst->width = dst->guestWidth = width;
+                    dst->height = dst->guestHeight = height;
                     dst->format = RenderFormat::R16G16B16A16_FLOAT;
-                    dst->texture = device->createTexture(RenderTextureDesc::Texture2D(1280, 720, 1,
+                    dst->texture = device->createTexture(RenderTextureDesc::Texture2D(width, height, 1,
                         dst->format, RenderTextureFlag::RENDER_TARGET));
                     if (!dst->texture) return nullptr;
                     slot.bloomPrefilterTextures.push_back(std::move(dst));
+                    free = slot.bloomPrefilterTextures.end() - 1;
                 }
+                std::iter_swap(free, slot.bloomPrefilterTextures.begin() + slot.bloomPrefilterUsed);
                 HostTexture& dst = *slot.bloomPrefilterTextures[slot.bloomPrefilterUsed++];
                 TransitionBatch(src, RenderTextureLayout::SHADER_READ, dst, RenderTextureLayout::COLOR_WRITE, RenderBarrierStage::GRAPHICS);
                 auto* set = AcquireSet(1); // Does not submit or change GPU slots.
                 set->setTexture(0, hdrSource ? hdrSource : src.texture.get(), RenderTextureLayout::SHADER_READ);
                 BindTargets(&dst, nullptr, plume::pass_profile::FramebufferSite::Transfer);
-                RenderViewport viewport(0.0f, 0.0f, 1280.0f, 720.0f);
-                RenderRect scissor{0, 0, 1280, 720};
+                RenderViewport viewport(0.0f, 0.0f, float(width), float(height));
+                RenderRect scissor{0, 0, int32_t(width), int32_t(height)};
                 commandList->setViewports(&viewport, 1);
                 commandList->setScissors(&scissor, 1);
                 commandList->setPipeline(bloomPrefilterPipeline.get());
@@ -5783,6 +5793,63 @@ void main()
                 if (color && !color->pendingClear.Empty()) ReplayPendingClears(*color);
                 if (depth && !depth->pendingClear.Empty()) ReplayPendingClears(*depth);
                 return framebuffer;
+            }
+
+            // The frame's scene depth resolve, if AO can use it for a width x height view.
+            ResolvedSurface* AoSceneDepth(uint32_t width, uint32_t height)
+            {
+                const auto& observed = temporalScene.Depth();
+                auto found = resolved.find(observed.address);
+                if (!observed.ordinal || !observed.fullExtent || found == resolved.end()) return nullptr;
+                // SceneObservation stores a resolve format, including kDepthResolveTag;
+                // FindResolved expects a guest fetch format and cannot use this identity.
+                for (auto& candidate : found->second)
+                    if (candidate.destFormat == observed.format)
+                        return candidate.tex && candidate.frame == frame && candidate.writeOrdinal == observed.ordinal &&
+                            candidate.tex->format == RenderFormat::R32_FLOAT &&
+                            candidate.tex->width == width && candidate.tex->height == height ? &candidate : nullptr;
+                return nullptr;
+            }
+
+            // Puts AO on the lit opaque scene while it is still linear. Called just
+            // before the first thing drawn over that scene, so fog and effects keep
+            // their own colour; composing later printed the geometry onto them (#740).
+            // Scenes that never get here take AO at the scene copy.
+            void ApplySceneAo(HostTexture& color, const char* where)
+            {
+                static const bool debugView = std::getenv("LO_AO_DEBUG") != nullptr; // Shown by the scene copy.
+                if (!aoActive || debugView || aoSceneFrame == frame || temporalScene.Frame() != frame || !temporalScene.Draws() ||
+                    temporalScene.Reason() != temporal::SceneObservation::Rejection::None ||
+                    color.format != RenderFormat::R16G16B16A16_FLOAT) return;
+                const auto& anchor = temporalScene.Anchor();
+                const uint32_t width = uint32_t(anchor.viewport.width), height = uint32_t(anchor.viewport.height);
+                auto* depth = color.width >= width && color.height >= height ? AoSceneDepth(width, height) : nullptr;
+                if (!depth) return;
+                temporal::Matrix vp{};
+                for (uint32_t i = 0; i < 16; ++i) vp[i] = std::bit_cast<float>(anchor.vpBits[i]);
+                const auto camera = temporal::Camera::Create(vp, anchor.viewport);
+                if (!camera) return;
+                ao::Inputs inputs;
+                inputs.depth = depth->tex->texture.get();
+                inputs.camera = &*camera; inputs.width = width; inputs.height = height;
+                inputs.mode = static_cast<ao::Mode>(aoMode);
+                if (actualRasterJitterCaptured) { inputs.jitterX = actualRasterJitter.pixelX; inputs.jitterY = actualRasterJitter.pixelY; }
+                Transition(*depth->tex, RenderTextureLayout::SHADER_READ, RenderBarrierStage::GRAPHICS);
+                Transition(color, RenderTextureLayout::COLOR_WRITE, RenderBarrierStage::GRAPHICS);
+                auto lease = ambientOcclusion->Modulate(commandList, inputs, BindTargets(&color, nullptr), color.format);
+                if (!lease) {
+                    static uint32_t failures = 0;
+                    if (failures++ < 8) LOG_WARNING("renderer: scene AO skipped: {}", ambientOcclusion->LastError());
+                    return;
+                }
+                aoSceneFrame = frame;
+                Gpu().aoUses.push_back(std::move(lease));
+                consecutiveResolveCopies.Invalidate();
+#if defined(LO_GPU_PLUME)
+                HandleFsrAlphaRgbWriter(color, "ambient_occlusion");
+#endif
+                static uint32_t logs = 0;
+                if (logs++ < 4) LOG_INFO("renderer: scene AO mode={} frame={} size={}x{} before={}", aoMode, frame, width, height, where);
             }
 
             // ---- samplers ---------------------------------------------------------
@@ -9487,6 +9554,12 @@ void main()
             }
 
             // ---- pipeline state ---------------------------------------------------------
+            static bool SourceAlphaBlend(uint32_t blend)
+            {
+                const auto alpha = [](uint32_t factor) { return factor == 6 || factor == 7; }; // SRC_ALPHA, ONE_MINUS_SRC_ALPHA
+                return alpha(blend & 0x1F) || alpha((blend >> 8) & 0x1F);
+            }
+
             static RenderBlend BlendFactor(uint32_t f)
             {
                 switch (f)
@@ -11101,6 +11174,12 @@ void main()
                 }
                     sceneCopyTimer.AddTo(tSceneCopy);
                 }
+                // Lights add (ONE, ONE) and shadows multiply; the first full-view draw
+                // that blends by source alpha is the height fog or an effect.
+                if (aoActive && aoSceneFrame != frame && color && (key.colorMask & 7) && !(depthControl & 4) &&
+                    temporalScene.Frame() == frame && temporalScene.Depth().ordinal && SourceAlphaBlend(key.blend) &&
+                    rasterViewport.width == temporalScene.Anchor().viewport.width && rasterViewport.height == temporalScene.Anchor().viewport.height)
+                    ApplySceneAo(*color, "draw");
                 // Textures used by the pixel and vertex shaders.
                 render_batch::CpuTimer<> tBind0(cpuTimingEnabled);
                 const uint32_t sceneCopyBank = ps && ps->info.textureDimension[0] == 2 ? 1 :
@@ -11317,6 +11396,22 @@ void main()
                                 }
                             }
                         }
+                        // The glow streak reads every second guest texel and needs bilinear
+                        // filtering to join them; a larger source leaves gaps between (#773).
+                        const bool streakInput = bloomPrefilterEnabled && s == ps && slot == 0 &&
+                            key.vs == 0xd1b241c74103b6bfull && key.ps == 0xee90000c755c0472ull &&
+                            declared == 1 && dimension == 1 && tex != color &&
+                            tex->format == RenderFormat::R16G16B16A16_FLOAT && tex->guestWidth && tex->guestHeight &&
+                            tex->width > tex->guestWidth && tex->height > tex->guestHeight &&
+                            tex->width <= tex->guestWidth * 8 && tex->height <= tex->guestHeight * 8;
+                        if (streakInput) {
+                            bloomPrefilterInput = tex->texture.get();
+                            bloomFiltered = PrefilterBloom(*tex);
+                            static uint32_t logs = 0;
+                            if (bloomFiltered && logs++ < 4)
+                                LOG_INFO("renderer: streak prefilter frame={} source={}x{} filtered={}x{}", frame,
+                                    tex->width, tex->height, bloomFiltered->width, bloomFiltered->height);
+                        }
                         // The same resolved version feeds the verified tone-map shader.
                         // Rewrites, address reuse, other consumers, and other frames do not match.
                         if (hdrTemporalOutput && s == ps && slot == 0 && declared == 1 && dimension == 1 &&
@@ -11347,30 +11442,17 @@ void main()
                             render_batch::CpuTimer<> taaResolve(cpuTimingEnabled);
                             temporalScene.ObserveColor(*temporalSceneCopy);
                             const float aoVisible = sceneFadeFrame == frame ? sceneFadeTransmittance : 1;
-                            if (aoActive && ambientOcclusion && aoVisible > 0 && temporalScene.Ready() && tex->format == RenderFormat::R8G8B8A8_UNORM) {
+                            if (aoActive && aoSceneFrame != frame && ambientOcclusion && aoVisible > 0 && temporalScene.Ready() && tex->format == RenderFormat::R8G8B8A8_UNORM) {
                                 const auto& observedDepth = temporalScene.Depth();
-                                // SceneObservation stores a resolve format, including
-                                // kDepthResolveTag; FindResolved expects a guest fetch
-                                // format (22/23 for depth) and cannot use this identity.
-                                ResolvedSurface* sourceDepth = nullptr;
-                                if (auto found = resolved.find(observedDepth.address); found != resolved.end())
-                                    for (auto& candidate : found->second)
-                                        if (candidate.destFormat == observedDepth.format) { sourceDepth = &candidate; break; }
+                                auto* sourceDepth = AoSceneDepth(tex->width, tex->height);
                                 auto* sourceColor = FindResolved(temporalSceneCopy->address, temporalSceneCopy->format);
                                 static const bool traceAoInputs = std::getenv("LO_AO_TRACE") != nullptr;
                                 static uint32_t aoTraceInputs = 0;
                                 if (traceAoInputs && frame % 120 == 0 && aoTraceInputs++ < 32)
-                                    LOG_INFO("renderer: AO inputs frame={} depth_found={} depth_frame={} depth_ord={}/{} full={} depth_format={} depth_size={}x{} color_match={}",
-                                        frame, bool(sourceDepth && sourceDepth->tex), sourceDepth ? sourceDepth->frame : 0,
-                                        sourceDepth ? sourceDepth->writeOrdinal : 0, observedDepth.ordinal, observedDepth.fullExtent,
-                                        sourceDepth && sourceDepth->tex ? uint32_t(sourceDepth->tex->format) : 0,
-                                        sourceDepth && sourceDepth->tex ? sourceDepth->tex->width : 0, sourceDepth && sourceDepth->tex ? sourceDepth->tex->height : 0,
-                                        sourceColor && sourceColor->tex.get() == tex);
-                                if (sourceDepth && sourceDepth->tex && sourceDepth->frame == frame &&
-                                    sourceDepth->writeOrdinal == observedDepth.ordinal && observedDepth.fullExtent &&
-                                    sourceDepth->tex->format == RenderFormat::R32_FLOAT &&
-                                    sourceDepth->tex->width == tex->width && sourceDepth->tex->height == tex->height &&
-                                    sourceColor && sourceColor->tex.get() == tex && sourceColor->frame == frame &&
+                                    LOG_INFO("renderer: AO inputs frame={} depth_found={} depth_ord={} full={} depth_size={}x{} color_match={}",
+                                        frame, bool(sourceDepth), observedDepth.ordinal, observedDepth.fullExtent,
+                                        observedDepth.width, observedDepth.height, sourceColor && sourceColor->tex.get() == tex);
+                                if (sourceDepth && sourceColor && sourceColor->tex.get() == tex && sourceColor->frame == frame &&
                                     sourceColor->writeOrdinal == temporalSceneCopy->ordinal &&
                                     sourceColor->sdrWriteOrdinal != 0 && sourceColor->sdrWriteOrdinal == sourceColor->writeOrdinal &&
                                     color_qualification::CheckNetIdentityRBSwap(fetch[0], fetch[3], sourceColor->swapRedBlue)) {
@@ -11796,6 +11878,7 @@ void main()
                         if (s == ps && !alphaBridgeFetches.empty() &&
                             alphaBridgeFetches.back().slot == slot && alphaBridgeFetches.back().bank == bank) {
                             alphaBridgeFetches.back().substitution = temporalDisplay ? "temporal_display" : aoColor ? "ambient_occlusion" :
+                                streakInput && bloomFiltered ? "streak_prefilter" :
                                 bloomFiltered ? "bloom_prefilter" : hdrBinding ? "hdr_temporal" : "none";
                             alphaBridgeFetches.back().samplerKey = samplerKey;
                             alphaBridgeFetches.back().prefilterOutput =
@@ -11814,8 +11897,8 @@ void main()
                                     (temporalDisplayFromHistory ? binding::TextureKind::TemporalDisplay : binding::TextureKind::SpatialAA) :
                                     binding::TextureKind::Unknown;
                                 if (bloomFiltered && !temporalDisplay) {
-                                    selectedBinding->hostExtent = {1280, 720};
-                                    selectedBinding->parentExtent = {1280, 720};
+                                    selectedBinding->hostExtent = {bloomFiltered->width, bloomFiltered->height};
+                                    selectedBinding->parentExtent = {bloomFiltered->width, bloomFiltered->height};
                                     selectedBinding->resolveFrameAge = -1;
                                     selectedBinding->resolveGap = -1;
                                 }
@@ -11839,17 +11922,20 @@ void main()
                     fsr_alpha::FetchCandidate candidate{};
                     const char* reason = "no_resolved_parent";
                     if (!unchanged) reason = "bound_image_substituted";
+                    const bool streak = std::strcmp(substitution, "streak_prefilter") == 0;
                     if (request.destinationAllocation && request.writeOrdinal &&
                          (unchanged || (fsrAlphaPostprocess && request.slot == 0 && request.bank == 0 &&
                              request.prefilterSourceIsReturnedColor &&
                              bound == request.prefilterOutput &&
-                             std::strcmp(substitution, "bloom_prefilter") == 0))) {
+                             (streak || std::strcmp(substitution, "bloom_prefilter") == 0)))) {
                         candidate = fsrAlphaBridge->RecordFetchView(commandList, frame, temporalEpoch,
                             request.address,
                             request.resolveFormat, request.destinationAllocation, request.writeOrdinal,
                             request.returnedColor, request.cropWidth, request.cropHeight,
                             Gpu().fsrAlphaBridgeUses);
-                        if (candidate && !unchanged && request.parentWidth == request.cropWidth &&
+                        // Same coordinates, so the mask can stay at the source's size.
+                        if (candidate && streak) candidate.returnedColor = bound;
+                        else if (candidate && !unchanged && request.parentWidth == request.cropWidth &&
                             request.parentHeight == request.cropHeight &&
                             fsr_alpha::Contains(candidate.version.validRect,
                                 {0, 0, request.cropWidth, request.cropHeight})) {
@@ -15000,6 +15086,11 @@ void main()
                 }
                 HostTexture* color = AcquireColorTarget(colorInfo & 0xFFF, (colorInfo >> 16) & 0xF, pitch, rtHeight, true);
                 if (!color || !color->texture) return;
+                // The finished scene is copied as FP16 for effects and post-processing.
+                if (aoActive && aoSceneFrame != frame && destFormat == 32 && x0 == 0 && y0 == 0 &&
+                    temporalScene.Frame() == frame && temporalScene.Depth().ordinal &&
+                    color->ScaleX(copyWidth) == temporalScene.Depth().width && color->ScaleY(copyHeight) == temporalScene.Depth().height)
+                    ApplySceneAo(*color, "copy");
                 if (!resolveReadback)
                 {
                     if (!ResolveOnGpu(*color, destBase, destFormat, destPitch, destHeight, x0, y0, copyWidth, copyHeight))
