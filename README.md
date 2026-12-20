@@ -2,7 +2,7 @@
 
 # Lost Odyssey Recomp — PC Performance Edition
 
-An unofficial Windows x64 fork of **[freefrank’s Lost Odyssey Recomp](https://github.com/freefrank/LostOdysseyRecomp)**, focused on **higher PC performance** and **less online integration**. It runs the Xbox 360 game natively on Windows using files imported from your own copy.
+An unofficial Windows x64 and Linux x64 fork of **[freefrank’s Lost Odyssey Recomp](https://github.com/freefrank/LostOdysseyRecomp)**, focused on **higher PC performance** and **less online integration**. It runs the Xbox 360 game natively on PC using files imported from your own copy.
 
 ## Project aims
 

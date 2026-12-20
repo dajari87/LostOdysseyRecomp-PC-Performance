@@ -123,6 +123,16 @@ def main():
         (appdir / "usr/lib").mkdir(parents=True)
         shutil.copy2(runtime, appdir / "usr/bin/LostOdysseyRecomp")
         shutil.copy2(dxc, appdir / "usr/lib/libdxcompiler.so")
+        corpus = runtime.parent / "shaders/pipelines_corpus.bin"
+        if corpus.is_file():
+            (appdir / "usr/bin/shaders").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(corpus, appdir / "usr/bin/shaders/pipelines_corpus.bin")
+        docs_dir = appdir / "usr/share/doc/lost-odyssey-recomp"
+        docs_dir.mkdir(parents=True, exist_ok=True)
+        for doc_name in ("PRIVACY.md", "HARD_MODE.md", "COMPATIBILITY.md", "CHANGELOG.md"):
+            doc_src = ROOT / doc_name
+            if doc_src.is_file():
+                shutil.copy2(doc_src, docs_dir / doc_name)
 
         # Include the DLSS Linux runtime if present. NGX finds the versioned
         # file by itself: nothing links against it, so no aliases are needed.

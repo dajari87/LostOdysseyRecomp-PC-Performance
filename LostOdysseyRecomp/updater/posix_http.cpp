@@ -178,6 +178,7 @@ bool DownloadFile(std::string_view url, const std::filesystem::path &destination
     return true;
 }
 
+#if !defined(LO_OFFLINE_BUILD)
 bool Download(std::string_view url, const std::filesystem::path &destination, uint64_t expectedSize,
               ProgressWindow &progress, std::string &error, bool &cancelled)
 {
@@ -186,5 +187,6 @@ bool Download(std::string_view url, const std::filesystem::path &destination, ui
         return !progress.Cancelled();
     }, error, cancelled);
 }
+#endif
 }
 #endif

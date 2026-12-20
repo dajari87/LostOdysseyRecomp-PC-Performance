@@ -1,6 +1,6 @@
 project(LostOdysseyRecomp LANGUAGES CXX)
 set(LO_OFFLINE_BUILD ON)
-option(LO_ENABLE_UPSTREAM_SHADER_PACKS "Offer optional GitHub shader pack downloads on Windows" ON)
+option(LO_ENABLE_UPSTREAM_SHADER_PACKS "Offer optional GitHub shader pack downloads" ON)
 
 option(LO_RENDERER_P2_SELFTEST "Build the guarded scene-copy promotion bootstrap entry" OFF)
 if(LO_RENDERER_P2_SELFTEST AND NOT LO_BUILD_GPU)
@@ -185,7 +185,7 @@ else()
 endif()
 include("${CMAKE_SOURCE_DIR}/cmake/LoRendererPgo.cmake")
 
-if(WIN32 AND LO_OFFLINE_BUILD)
+if(LO_OFFLINE_BUILD AND NOT ANDROID)
     set(_corpus "${CMAKE_SOURCE_DIR}/shaders/pipelines_corpus.bin")
     file(SHA256 "${_corpus}" _corpus_sha)
     if(NOT _corpus_sha STREQUAL "183df2d935260e331284fac54c4f630ef1b9bbc4e43dfb1ad89d3d1269bf0c4f")
@@ -259,13 +259,19 @@ target_compile_options(LostOdysseyRecomp PRIVATE -fno-strict-aliasing -Wno-switc
 target_compile_definitions(LostOdysseyRecomp PRIVATE NOMINMAX LO_SOURCE_VERSION="${LO_SOURCE_VERSION}")
 if(LO_OFFLINE_BUILD)
     target_compile_definitions(LostOdysseyRecomp PRIVATE LO_OFFLINE_BUILD=1)
-    if(WIN32 AND LO_ENABLE_UPSTREAM_SHADER_PACKS)
+    if(LO_ENABLE_UPSTREAM_SHADER_PACKS AND (WIN32 OR (UNIX AND NOT ANDROID)))
         target_sources(LostOdysseyRecomp PRIVATE
             updater/shader_pack_index.cpp
-            updater/shader_pack_download.cpp
-            updater/windows_http.cpp)
+            updater/shader_pack_download.cpp)
         target_compile_definitions(LostOdysseyRecomp PRIVATE LO_ENABLE_UPSTREAM_SHADER_PACKS=1)
-        target_link_libraries(LostOdysseyRecomp PRIVATE winhttp)
+        if(WIN32)
+            target_sources(LostOdysseyRecomp PRIVATE updater/windows_http.cpp)
+            target_link_libraries(LostOdysseyRecomp PRIVATE winhttp)
+        else()
+            target_sources(LostOdysseyRecomp PRIVATE updater/posix_http.cpp)
+            find_package(CURL REQUIRED)
+            target_link_libraries(LostOdysseyRecomp PRIVATE CURL::libcurl)
+        endif()
     endif()
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/offline-runtime-sources.txt"
         CONTENT "$<JOIN:$<TARGET_PROPERTY:LostOdysseyRecomp,SOURCES>,\n>\n")

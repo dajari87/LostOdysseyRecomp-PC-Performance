@@ -58,6 +58,12 @@ if(LO_TURBO_PC AND WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND MSVC)
         target_compile_options(plume PRIVATE /clang:-march=${_play_arch} /clang:-O3)
     endif()
     message(STATUS "LO_TURBO_PC=ON: enabled /clang:-march=${_play_arch} /clang:-O3 on LostOdysseyRecomp and plume")
+elseif(LO_TURBO_PC AND UNIX AND NOT APPLE AND NOT ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND LO_TARGET_ISA MATCHES "^x86")
+    target_compile_options(LostOdysseyRecomp PRIVATE -march=${_play_arch} -O3)
+    if(TARGET plume)
+        target_compile_options(plume PRIVATE -march=${_play_arch} -O3)
+    endif()
+    message(STATUS "LO_TURBO_PC=ON: enabled -march=${_play_arch} -O3 on LostOdysseyRecomp and plume")
 endif()
 
 

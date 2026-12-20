@@ -1,5 +1,13 @@
 # PC Performance Edition changes
 
+## v1.2.0-pc-perf.4 (Linux x64)
+
+- **First official Linux x64 release** (`AppImage` with automatic FUSE-less fallback + `.tar.gz` launcher bundle), built on Ubuntu 22.04 (`glibc <= 2.35`) with Clang 18, `LO_TURBO_PC=ON` (`-march=x86-64-v3 -O3` — works on Steam Deck Zen 2 and all 2013+ Intel / 2015+ AMD CPUs), NVIDIA DLSS 310.9.1, AMD FSR 3.1 Vulkan, and dynamic PipeWire/PulseAudio/ALSA audio.
+- **Full PC Performance Vulkan parity on Linux:** Includes `shift_exact`, `Policy::History` occlusion culling, tight Vulkan barriers, redundant bind elision, batched `vkUpdateDescriptorSets`, 256-set chunked descriptor pools, AVX2 write-combined geometry uploads, lazy Vulkan shader modules, instant exit, and Strategic Hard Mode / Dynamic Hard.
+- **First-load opt-in shader downloads & offline corpus on Linux:**
+  - Enabled `LO_ENABLE_UPSTREAM_SHADER_PACKS` on Linux (`libcurl` + `#if !defined(LO_OFFLINE_BUILD)` guard in `posix_http.cpp`), matching the live `portable_vk-47b60e3ca36f71d2.lospv` (`28,504` shaders) contract byte-for-byte with zero GitHub requests until you click **Download**.
+  - Bundled `shaders/pipelines_corpus.bin` (`454,040` B) and documentation inside the AppImage.
+
 ## v1.2.0-pc-perf.3
 
 - **Direct3D 12 major overhaul (best D3D12):**
