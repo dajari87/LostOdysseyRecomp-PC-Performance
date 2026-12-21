@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Reduced object and shadow pop-in during movement and camera turns on Windows. The game uses fresher visibility results without adding GPU waits, retaining the smooth performance of deferred occlusion.
+- Restored full graphics safety and compatibility defaults across Vulkan and Direct3D 12 (Vulkan buffer/image bounds protection, full shadow depth/stencil support, standard depth-only framebuffer handling, and upstream Vulkan render-pass synchronization) while preserving performance.
+- Reduced GPU command queue depth to two slots for lower display latency, fresher visibility updates, and up to 256 MiB lower Vulkan VRAM usage, and improved quad/UI rendering efficiency.
+- Restored working local debug logging and frame/render timing diagnostics when explicitly enabled by the user (all external uploads remain disabled).
 
 ## v1.2.3-pc-perf.1 (Windows x64 & Linux x64)
 

@@ -57,7 +57,10 @@ inline uint32_t ExpandIndices(std::vector<uint32_t>& indices, std::vector<uint32
         if (useIndices && (indices[r * 3 + 1] != v0 + 1 || indices[r * 3 + 2] != v0 + 2)) { skipped++; continue; }
         const uint32_t first = v0 + baseVertex;
         if (first > kMaxFirstVertex) { skipped++; continue; }
-        for (uint32_t corner = 0; corner < kVerticesPerRect; corner++)
+        // Reuse shared diagonal corners (1=b, 2=d) so the post-transform vertex
+        // cache runs 4 vertex shader invocations per rectangle instead of 6.
+        static constexpr uint32_t kRectCorners[kVerticesPerRect] = { 0u, 1u, 2u, 2u, 1u, 5u };
+        for (uint32_t corner : kRectCorners)
             out.push_back((first << kCornerBits) | corner);
     }
     indices.swap(out);

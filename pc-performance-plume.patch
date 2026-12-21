@@ -1609,9 +1609,9 @@ index 0000000..8e0ba68
 +
 +struct Config {
 +    bool master = true;
-+    bool robustness = true;
-+    bool barriers = true;
-+    bool noEndDep = true;
++    bool robustness = false;
++    bool barriers = false;
++    bool noEndDep = false;
 +    bool pipelineState = true;
 +    bool batchDescriptors = true;
 +    bool drawOpt = true;
@@ -1620,13 +1620,13 @@ index 0000000..8e0ba68
 +        static const Config cfg = [] {
 +            Config c;
 +            c.master = ReadBoolEnv("LO_VK_R8_OPT", true);
-+            c.robustness = ReadBoolEnv("LO_VK_R8_ROBUSTNESS", c.master);
-+            c.barriers = ReadBoolEnv("LO_VK_R8_BARRIERS", c.master);
-+            // Respect explicit LO_VK_NO_END_DEP if set; otherwise follow LO_VK_R8_NO_END_DEP / master.
++            c.robustness = ReadBoolEnv("LO_VK_R8_ROBUSTNESS", false);
++            c.barriers = ReadBoolEnv("LO_VK_R8_BARRIERS", false);
++            // Respect explicit LO_VK_NO_END_DEP if set; otherwise follow LO_VK_R8_NO_END_DEP (default false).
 +            if (const char *legacy = std::getenv("LO_VK_NO_END_DEP"); legacy != nullptr && legacy[0] != '\0') {
 +                c.noEndDep = std::strcmp(legacy, "0") != 0;
 +            } else {
-+                c.noEndDep = ReadBoolEnv("LO_VK_R8_NO_END_DEP", c.master);
++                c.noEndDep = ReadBoolEnv("LO_VK_R8_NO_END_DEP", false);
 +            }
 +            c.pipelineState = ReadBoolEnv("LO_VK_R8_PIPELINE_STATE", c.master);
 +#ifdef _WIN32

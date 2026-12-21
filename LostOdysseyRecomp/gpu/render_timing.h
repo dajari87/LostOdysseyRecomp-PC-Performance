@@ -12,7 +12,14 @@
 // Query readback happens only after its existing queue fence; no extra GPU wait.
 namespace gpu::render_timing
 {
-    inline constexpr bool Enabled() { return false; }
+    inline bool Enabled()
+    {
+        static const bool enabled = [] {
+            const char* value = std::getenv("LO_RENDER_TIMING");
+            return value && *value && std::strcmp(value, "0") != 0;
+        }();
+        return enabled;
+    }
 
     struct GpuBatches
     {
@@ -69,8 +76,7 @@ namespace gpu::render_timing
         bool Complete() const { return valid > 0 && invalid == 0; }
     };
 
-    inline void LogFrame(uint64_t, const CpuSegments&, const GpuBatches&, bool, bool) {}
-    inline void LogFrameUnused(uint64_t frame, const CpuSegments& cpu, const GpuBatches& gpu,
+    inline void LogFrame(uint64_t frame, const CpuSegments& cpu, const GpuBatches& gpu,
         bool captureActive, bool geometryTraceActive)
     {
         if (!Enabled()) return;

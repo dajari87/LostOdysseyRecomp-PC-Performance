@@ -602,7 +602,7 @@ namespace gpu::renderer
             uint32_t drawConstantOffsets[3]{};
             std::unique_ptr<RenderDescriptorSet> staticSamplerSet;
             RenderCommandQueue* queue = nullptr;
-            static constexpr uint32_t kGpuSlots = 3;
+            static constexpr uint32_t kGpuSlots = gpu::render_arena::kGpuSlots;
             static_assert(kGpuSlots == gpu::render_arena::kGpuSlots, "slot count must match arena policy");
             using TextureSetCache = texture_descriptors::BatchCache<RenderTexture, RenderDescriptorSet, kTextureSlots>;
 #if defined(LO_GPU_PLUME)
@@ -1948,8 +1948,8 @@ namespace gpu::renderer
             } vertexTiming;
 
             // Both diagnostic consumers need CPU segments; ordinary play does not.
-            static constexpr bool gpuStatsEnabled = false;
-            static constexpr bool cpuTimingEnabled = false;
+            const bool gpuStatsEnabled = getenv("LO_GPU_STATS") != nullptr;
+            const bool cpuTimingEnabled = gpuStatsEnabled || render_timing::Enabled();
             uint32_t descriptorBatchLimit = 500;
             uint32_t descriptorSplits = 0, textureSetSplits = 0, samplerVersionSplits = 0;
             uint32_t uploadSplits = 0, arenaSplits = 0;
@@ -5655,11 +5655,11 @@ void main()
                     commandList->barriers(stages, batch, count);
             }
 
-            static constexpr bool vulkanPassProfileRequested = false;
+            const bool vulkanPassProfileRequested = getenv("LO_VK_PASS_PROFILE") != nullptr;
             uint64_t passProfileFromFrame = 0, passProfileNextFrame = 120;
 
             const bool r8DrawOpt = plume::r8::Config::Get().drawOpt;
-            const bool r8ShadowD32F = plume::r8::ReadBoolEnv("LO_VK_SHADOW_D32F", plume::r8::Config::Get().master);
+            const bool r8ShadowD32F = plume::r8::ReadBoolEnv("LO_VK_SHADOW_D32F", false);
             const bool turboAsyncLto = plume::r8::ReadBoolEnv("LO_VK_ASYNC_LTO", plume::r8::Config::Get().master);
             const bool turboSelectiveOcclusion = plume::r8::ReadBoolEnv("LO_VK_SELECTIVE_OCCLUSION", plume::r8::Config::Get().master);
             const bool turboWaveOcclusion = plume::r8::ReadBoolEnv("LO_VK_OCCLUSION_COUNTING", false);
@@ -10076,7 +10076,8 @@ void main()
                 // the other half without Flush. DrawImpl wraps only when neither
                 // half can hold this copy.
                 const size_t needed = ((bytes + 16 + 15) & ~size_t(15));
-                const uint64_t slotOffsets[kGpuSlots] = { gpuSlots[0].arenaOffset, gpuSlots[1].arenaOffset, gpuSlots[2].arenaOffset };
+                uint64_t slotOffsets[kGpuSlots];
+                for (uint32_t i = 0; i < kGpuSlots; ++i) slotOffsets[i] = gpuSlots[i].arenaOffset;
                 const uint32_t allocSlot = gpu::render_arena::VertexAllocSlotN(gpuSlot, slotOffsets, needed);
                 if (allocSlot == gpu::render_arena::kGpuSlots) {
                     if (changed) {
@@ -10267,7 +10268,8 @@ void main()
                 const bool samplerVersionsFull = Gpu().samplerVersions.size() >= kSamplerVersionsPerBatch;
                 const bool poolsFull = textureSetsFull || samplerVersionsFull;
                 const bool ringLow = Gpu().uploadOffset + kUploadHeadroom > kUploadRingSize;
-                const uint64_t wrapOffsets[kGpuSlots] = { gpuSlots[0].arenaOffset, gpuSlots[1].arenaOffset, gpuSlots[2].arenaOffset };
+                uint64_t wrapOffsets[kGpuSlots];
+                for (uint32_t i = 0; i < kGpuSlots; ++i) wrapOffsets[i] = gpuSlots[i].arenaOffset;
                 const auto wrap = gpu::render_arena::EvaluateWrapN(gpuSlot, wrapOffsets);
                 const bool arenaLow = wrap.action == gpu::render_arena::WrapAction::FlushAndRecycleIncoming;
                 if (poolsFull || ringLow || arenaLow)
@@ -12228,7 +12230,8 @@ void main()
                     if (!inArena()) {
                         const size_t bytes = indices.size() * 4;
                         const size_t needed = (bytes + 15) & ~size_t(15);
-                        const uint64_t slotOffsets[kGpuSlots] = { gpuSlots[0].arenaOffset, gpuSlots[1].arenaOffset, gpuSlots[2].arenaOffset };
+                        uint64_t slotOffsets[kGpuSlots];
+                        for (uint32_t i = 0; i < kGpuSlots; ++i) slotOffsets[i] = gpuSlots[i].arenaOffset;
                         const uint32_t allocSlot = gpu::render_arena::VertexAllocSlotN(gpuSlot, slotOffsets, needed);
                         if (allocSlot != gpu::render_arena::kGpuSlots) {
                             uint64_t& local = gpuSlots[allocSlot].arenaOffset;

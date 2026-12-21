@@ -10,7 +10,11 @@ namespace
     thread_local uint32_t waitingDevice = 0;
     thread_local uint32_t waitReports = 0;
 
-    constexpr bool Enabled() { return false; }
+    bool Enabled()
+    {
+        static const bool enabled = getenv("LO_GPU_WAIT_TRACE") != nullptr;
+        return enabled;
+    }
 }
 
 // Keep the original wait and failure behavior. The host-side copy lets a

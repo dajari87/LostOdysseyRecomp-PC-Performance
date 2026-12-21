@@ -4,9 +4,13 @@
 
 namespace gpu::render_arena
 {
-    inline constexpr uint32_t kGpuSlots = 3;
+#ifndef LO_GPU_SLOTS
+#define LO_GPU_SLOTS 2
+#endif
+    inline constexpr uint32_t kGpuSlots = LO_GPU_SLOTS;
+    static_assert(kGpuSlots >= 2 && kGpuSlots <= 3, "LO_GPU_SLOTS must be 2 or 3");
     inline constexpr uint64_t kVertexArenaSize = 1024ull << 20;
-    inline constexpr uint64_t kSlotArenaSize = 340ull << 20; // 3 * 340 MiB = 1020 MiB <= 1024 MiB, 1 MiB aligned
+    inline constexpr uint64_t kSlotArenaSize = (kGpuSlots == 2) ? (512ull << 20) : (340ull << 20); // 2*512 MiB or 3*340 MiB <= 1024 MiB, 1 MiB aligned
     static_assert(kSlotArenaSize * kGpuSlots <= kVertexArenaSize, "slot arenas must fit in vertexArena");
     static_assert((kSlotArenaSize & 0xFFFFull) == 0, "slot arena size must be 64 KiB aligned");
     inline constexpr uint64_t kArenaHeadroom = 32ull << 20;

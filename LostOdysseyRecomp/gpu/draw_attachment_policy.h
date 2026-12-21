@@ -30,7 +30,11 @@ constexpr Selection Select(uint32_t colorWriteMask, bool hasDepth, bool matching
 inline bool KeepColorForDepthOnly() {
     static const bool keep = [] {
         const char* value = std::getenv("LO_DEPTH_ONLY_KEEP_COLOR");
+#if defined(__APPLE__)
         return !value || std::strcmp(value, "0") != 0;
+#else
+        return value && std::strcmp(value, "1") == 0;
+#endif
     }();
     return keep;
 }

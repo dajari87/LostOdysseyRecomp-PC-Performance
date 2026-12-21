@@ -29,7 +29,14 @@
 // a baseline. Off: one branch per phase mark, no clock reads.
 namespace gpu::record_timing
 {
-    inline constexpr bool Enabled() { return false; }
+    inline bool Enabled()
+    {
+        static const bool enabled = [] {
+            const char* value = std::getenv("LO_RECORD_TIMING");
+            return value && *value && std::strcmp(value, "0") != 0;
+        }();
+        return enabled;
+    }
 
     inline double ThresholdMs()
     {
