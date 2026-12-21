@@ -44,6 +44,7 @@ extern "C" int __llvm_profile_write_file(void);
 #include "vulkan_pass_profile_log.h"
 #include "vulkan_command_counters.h"
 #include "occlusion_queries.h"
+#include "occlusion_history.h"
 #include "polygon_offset.h"
 #include "pipeline_cache.h"
 #include "pipeline_recent_lookup.h"
@@ -4937,6 +4938,36 @@ void main()
                 for (auto& s : gpuSlots) s.occlusionUsed = 0;
                 WriteOcclusionRecords(occlusion.AbandonAll());
                 PublishOcclusionAwaited();
+            }
+
+            // An already completed slot can publish occlusion results without
+            // recycling its other resources or waiting. Poll once per public
+            // frame, oldest first, and skip the batch just submitted. Turnip
+            // on Android can block in vkGetFenceStatus, so this stays Windows-only.
+            void CollectEarlyOcclusion()
+            {
+#if defined(_WIN32) && defined(LO_GPU_PLUME)
+                if (!gpu::occlusion::EarlyHistoryEnabled() || !hostOcclusion ||
+                    occlusionPolicy != gpu::occlusion::Policy::History || video::GpuWorkStopped()) return;
+                for (uint32_t step = 0; step + 1 < kGpuSlots; ++step) {
+                    auto& s = gpuSlots[(gpuSlot + step) % kGpuSlots];
+                    if (!s.submitted || !s.occlusionUsed) continue;
+                    bool complete = false;
+                    if (nativeVulkan) {
+                        const auto* fence = static_cast<const plume::VulkanCommandFence*>(s.fence.get());
+                        complete = fence && fence->device && fence->vk &&
+                            vkGetFenceStatus(fence->device->vk, fence->vk) == VK_SUCCESS;
+                    } else if (!vulkan) {
+                        const auto* fence = static_cast<const plume::D3D12CommandFence*>(s.fence.get());
+                        if (fence && fence->d3d && fence->fenceValue) {
+                            const auto value = fence->d3d->GetCompletedValue();
+                            complete = value != UINT64_MAX && value >= fence->fenceValue - 1;
+                        }
+                    }
+                    if (!complete) break; // queue submissions are ordered
+                    CompleteOcclusionQueries(s);
+                }
+#endif
             }
 
             // A guest waits in GetData for the record in `slot`. Unless it is
@@ -14465,6 +14496,7 @@ void main()
             void AdvanceAfterPublicFlush() {
                 if (fgUiCapture && fgUiCapture->frame == frame && !fgUiCapture->finalRecorded)
                     ExportFgUiCapture(fgUiCapture);
+                CollectEarlyOcclusion();
                 OcclusionFrameEnd();
                 if (record_timing::Enabled()) recordTiming.EndFrame(frame);
                 ++frame; drawsThisFrame = 0; drops = {};

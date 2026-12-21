@@ -416,6 +416,81 @@ int main()
         Check(culled == HistoryAnswers::kMaxAge, "a count is used for kMaxAge frames, then reads visible");
         const auto& stats = late.GetStats();
         Check(stats.stale == frames - culled && stats.unknown == 1, "stale and unknown reads counted");
+        // A completed batch can be harvested before the game first reads its
+        // deferred query. Preserve the matching count, but never reuse an
+        // older owner after the guest recycles the query object.
+        HistoryAnswers early(0, true);
+        early.BeginFrame();
+        auto earlyOwner = early.Issue(0x7300, 0x823CD744, true);
+        early.Completed(earlyOwner, 0);
+        early.BeginFrame();
+        Check(early.Read(Kind::Primitive, 1, 0x7300, true, false, 0) == 0,
+            "early result culls on the first deferred read");
+        Check(early.GetStats().early == 1 && early.GetStats().zeroAge[1] == 1,
+            "early result is recorded as age one");
+        const auto obsolete = early.Issue(0x7300, 0x823CD744, true);
+        early.Completed(obsolete, 0);
+        const auto replacement = early.Issue(0x7300, 0x823CD744, true);
+        early.Completed(obsolete, 0);
+        early.Completed(replacement, 42);
+        early.BeginFrame();
+        Check(early.Read(Kind::Primitive, 2, 0x7300, true, false, 0) == 42,
+            "query reuse accepts only the current owner's result");
+        early.Issue(0x7300, 0x823CD744, true);
+        early.BeginFrame();
+        Check(early.Read(Kind::Primitive, 3, 0x7300, true, false, 0) == HistoryAnswers::kVisible,
+            "missing replacement result stays visible");
+
+        // Simulate a hidden object becoming visible with a fixed completion
+        // delay. Earlier delivery reduces late draws without changing the
+        // number of occluded objects culled in the steady view.
+        auto revealDelay = [](uint32_t completionDelay, uint32_t limit) {
+            HistoryAnswers history(0, true, limit);
+            std::vector<std::pair<uint64_t, uint32_t>> queries;
+            auto frame = [&](uint32_t samples) {
+                history.BeginFrame();
+                const auto n = queries.size();
+                if (n >= completionDelay) {
+                    const auto& result = queries[n - completionDelay];
+                    history.Completed(result.first, result.second);
+                }
+                const uint32_t answer = n == 0 ? HistoryAnswers::kVisible :
+                    history.Read(Kind::Primitive, 10, 0x7500 + uint32_t(n - 1), true, false, 0);
+                queries.emplace_back(history.Issue(0x7500 + uint32_t(n), 0x823CD744, true), samples);
+                return answer;
+            };
+            for (int i = 0; i < 8; ++i) frame(0);
+            uint32_t lateFrames = 0;
+            for (int i = 0; i < 6; ++i) {
+                if (frame(500) != 0) break;
+                ++lateFrames;
+            }
+            return lateFrames;
+        };
+        Check(revealDelay(4, 0) == 4 && revealDelay(2, 0) == 2,
+            "earlier completion cuts the simulated reveal delay in half");
+        Check(revealDelay(4, 3) == 0,
+            "age guard avoids the simulated stale cull when completion remains too late");
+
+        // A conservative age limit keeps an object visible once the last
+        // measured hidden result is too old, even if the GPU is still behind.
+        HistoryAnswers bounded(0, true, 2);
+        bounded.BeginFrame();
+        const auto firstBounded = bounded.Issue(0x7400, 0x823CD744, true);
+        bounded.BeginFrame();
+        bounded.Read(Kind::Primitive, 9, 0x7400, true, false, 0);
+        bounded.Issue(0x7400, 0x823CD744, true);
+        bounded.Completed(firstBounded, 0);
+        bounded.BeginFrame();
+        Check(bounded.Read(Kind::Primitive, 9, 0x7400, true, false, 0) == 0,
+            "age two remains eligible for culling");
+        bounded.Issue(0x7400, 0x823CD744, true);
+        bounded.BeginFrame();
+        Check(bounded.Read(Kind::Primitive, 9, 0x7400, true, false, 0) == HistoryAnswers::kVisible,
+            "age three fails open when the limit is two");
+        Check(bounded.GetStats().ageGuard == 1 && bounded.GetStats().zeroAge[3] == 0,
+            "age limit records the prevented stale cull");
+
         // Hysteresis keeps a recently visible object drawn through short zeros.
         HistoryAnswers sticky(4);
         std::vector<std::pair<uint64_t, uint32_t>> owners;

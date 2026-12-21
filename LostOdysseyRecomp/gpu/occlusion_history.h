@@ -1,7 +1,12 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -49,6 +54,22 @@ namespace gpu::occlusion
         return !(dx * dx + dy * dy + dz * dz <= kCutMove * kCutMove);
     }
 
+    // On Windows, collect already-signalled renderer batches before slot
+    // recycling. LO_ZPD_EARLY_HISTORY=0 restores the original History behavior.
+    // Other platforms retain the existing path.
+    inline bool EarlyHistoryEnabled()
+    {
+#if defined(_WIN32)
+        static const bool enabled = [] {
+            const char* value = std::getenv("LO_ZPD_EARLY_HISTORY");
+            return !value || std::strcmp(value, "0") != 0;
+        }();
+        return enabled;
+#else
+        return false;
+#endif
+    }
+
     class HistoryAnswers
     {
     public:
@@ -62,10 +83,13 @@ namespace gpu::occlusion
         struct Stats
         {
             uint64_t reads = 0, ready = 0, measured = 0, zero = 0;
-            uint64_t unknown = 0, stale = 0, cut = 0, gap = 0, hysteresis = 0, capture = 0;
+            uint64_t unknown = 0, stale = 0, cut = 0, gap = 0, hysteresis = 0, capture = 0, early = 0, ageGuard = 0;
+            // Age from issue to the current guest frame. Last bucket includes older counts.
+            std::array<uint64_t, kMaxAge + 3> zeroAge{};
         };
 
-        explicit HistoryAnswers(uint32_t hysteresis = 0) : hysteresis_(hysteresis) {}
+        explicit HistoryAnswers(uint32_t hysteresis = 0, bool collectEarly = false, uint32_t maxZeroAge = 0)
+            : hysteresis_(hysteresis), collectEarly_(collectEarly), maxZeroAge_(maxZeroAge) {}
 
         // Start of a guest frame (the main scene render).
         void BeginFrame()
@@ -89,7 +113,12 @@ namespace gpu::occlusion
         uint64_t Issue(uint32_t query, uint32_t caller, bool main)
         {
             const uint64_t owner = HistoryOwner(caller, serial_++ & ~kHistoryOwnerBit);
-            queries_[query] = {owner, frame_, main};
+            if (collectEarly_) {
+                if (auto previous = queries_.find(query); previous != queries_.end())
+                    unreadOwners_.erase(previous->second.owner);
+                if (main) unreadOwners_[owner] = query;
+            }
+            queries_[query] = {owner, frame_, main, {}};
             return owner;
         }
 
@@ -107,11 +136,19 @@ namespace gpu::occlusion
                 return kVisible;
             }
             const uint32_t issue = issued->second.frame;
+            if (collectEarly_) {
+                unreadOwners_.erase(issued->second.owner);
+                if (!ready && issued->second.earlySamples) {
+                    ++stats_.early;
+                    samples = *issued->second.earlySamples;
+                    ready = true;
+                }
+            }
             if (ready) {
                 ++stats_.ready;
                 Store(entry, issue, samples);
                 if (issue < cutFrame_) { ++stats_.cut; return kVisible; }
-                if (!samples) ++stats_.zero;
+                if (!samples && !AcceptZero(issue)) return kVisible;
                 return samples;
             }
             auto& pending = pending_[issued->second.owner];
@@ -126,7 +163,7 @@ namespace gpu::occlusion
                 return kVisible;
             }
             ++stats_.measured;
-            if (!entry.samples) ++stats_.zero;
+            if (!entry.samples && !AcceptZero(entry.issue)) return kVisible;
             return entry.samples;
         }
 
@@ -134,7 +171,21 @@ namespace gpu::occlusion
         void Completed(uint64_t owner, uint32_t samples)
         {
             const auto pending = pending_.find(owner);
-            if (pending == pending_.end()) return;
+            if (pending == pending_.end()) {
+                // Earlier readback can arrive before the deferred guest read has
+                // associated the owner with an object. Keep it with the current
+                // query allocation until that read or query reuse.
+                if (collectEarly_) {
+                    const auto unread = unreadOwners_.find(owner);
+                    if (unread != unreadOwners_.end()) {
+                        auto issued = queries_.find(unread->second);
+                        if (issued != queries_.end() && issued->second.owner == owner)
+                            issued->second.earlySamples = samples;
+                        unreadOwners_.erase(unread);
+                    }
+                }
+                return;
+            }
             for (const auto& [kind, key] : pending->second.keys)
                 Store(entries_[size_t(kind)][key], pending->second.frame, samples);
             pending_.erase(pending);
@@ -152,7 +203,12 @@ namespace gpu::occlusion
             uint32_t lastVisible = kNone; // newest issue frame measured visible
             uint32_t lastRead = kNone;    // frame of the last read
         };
-        struct Issued { uint64_t owner = 0; uint32_t frame = 0; bool main = false; };
+        struct Issued {
+            uint64_t owner = 0;
+            uint32_t frame = 0;
+            bool main = false;
+            std::optional<uint32_t> earlySamples;
+        };
         struct Pending { uint32_t frame = 0; std::vector<std::pair<Kind, uint64_t>> keys; };
 
         static void Store(Entry& entry, uint32_t issue, uint32_t samples)
@@ -164,12 +220,27 @@ namespace gpu::occlusion
             }
         }
 
+        bool AcceptZero(uint32_t issue)
+        {
+            if (maxZeroAge_ && frame_ - issue > maxZeroAge_) {
+                ++stats_.ageGuard;
+                return false;
+            }
+            ++stats_.zero;
+            const auto bucket = std::min<size_t>(frame_ - issue, stats_.zeroAge.size() - 1);
+            ++stats_.zeroAge[bucket];
+            return true;
+        }
+
         uint32_t hysteresis_ = 0;
+        bool collectEarly_ = false;
+        uint32_t maxZeroAge_ = 0; // zero keeps the original age policy
         uint32_t frame_ = 0;
         uint32_t cutFrame_ = 0;
         uint32_t serial_ = 1;
         std::unordered_map<uint64_t, Entry> entries_[2];
         std::unordered_map<uint32_t, Issued> queries_;
+        std::unordered_map<uint64_t, uint32_t> unreadOwners_;
         std::unordered_map<uint64_t, Pending> pending_;
         Stats stats_;
     };

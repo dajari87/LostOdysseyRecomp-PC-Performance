@@ -44,7 +44,13 @@ constexpr uint32_t kViewMatrix = 64;               // FViewInfo: 4x4 view matrix
 // Hysteresis 4: an object measured visible within its last four counts stays
 // drawn. On psvita it cut the objects drawn late during camera motion by about
 // 40% for about 2% more draws.
-gpu::occlusion::HistoryAnswers g_answers{4};
+uint32_t MaxZeroAgeOverride()
+{
+    const char* value = std::getenv("LO_ZPD_MAX_ZERO_AGE");
+    return value && value[0] >= '1' && value[0] <= '4' && value[1] == 0 ? uint32_t(value[0] - '0') : 0;
+}
+
+gpu::occlusion::HistoryAnswers g_answers{4, gpu::occlusion::EarlyHistoryEnabled(), MaxZeroAgeOverride()};
 bool g_inMainRender = false;
 std::unordered_map<uint32_t, std::array<float, 16>> g_lastView; // view state -> last view matrix
 std::vector<std::pair<uint64_t, uint32_t>> g_completed;
@@ -54,6 +60,14 @@ bool Enabled() { return gpu::renderer::OcclusionHistoryEnabled(); }
 void LogStats(uint8_t* base)
 {
     const auto& s = g_answers.GetStats();
+    static const bool diagnostics = [] {
+        const char* value = std::getenv("LO_ZPD_HISTORY_STATS");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    if (diagnostics)
+        LOG_NOTICE("occlusion history age frame={} early={} ready={} measured={} zeros={} age_guard={} ages_0_1_2_3_4_older={},{},{},{},{},{}",
+            g_answers.Frame(), s.early, s.ready, s.measured, s.zero, s.ageGuard,
+            s.zeroAge[0], s.zeroAge[1], s.zeroAge[2], s.zeroAge[3], s.zeroAge[4], s.zeroAge[5]);
     const uint32_t pool = PPC_LOAD_U32(kQueryPool);
     LOG_INFO("occlusion history f{} reads={} ready={} measured={} zero={} unknown={} stale={} cut={} gap={} hysteresis={} capture={} pool={}",
         g_answers.Frame(), s.reads, s.ready, s.measured, s.zero, s.unknown, s.stale, s.cut, s.gap, s.hysteresis, s.capture,

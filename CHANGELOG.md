@@ -1,5 +1,9 @@
 # PC Performance Edition changes
 
+## Unreleased
+
+- Reduced object and shadow pop-in during movement and camera turns on Windows. The game uses fresher visibility results without adding GPU waits, retaining the smooth performance of deferred occlusion.
+
 ## v1.2.3-pc-perf.1 (Windows x64 & Linux x64)
 
 Includes all PC Performance Edition optimizations plus every upstream **`v1.2.3`** bugfix and **DLSS Model K**:

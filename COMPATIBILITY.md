@@ -21,6 +21,10 @@ All three builds target Windows 10 and Windows 11 (64-bit) and require a modern 
 
 Available options depend on your GPU and driver. CPU selection is independent of graphics settings.
 
+## Occlusion troubleshooting
+
+Windows uses earlier visibility results with Vulkan and Direct3D 12 to reduce object pop-in. Set the environment variable `LO_ZPD_EARLY_HISTORY=0` before launching if you need to compare with the previous behavior.
+
 ## Direct3D 12 options & crash diagnostics
 
 On discrete GPUs with Windows 11 / driver support for `D3D12_HEAP_TYPE_GPU_UPLOAD`, the Direct3D 12 backend automatically places the vertex arena and upload ring in `GPU_UPLOAD` memory to cut system-memory usage and improve performance (falling back automatically to standard `UPLOAD` memory on older systems or integrated GPUs). Set `LO_D3D12_GPU_UPLOAD=0` to force standard `UPLOAD` heaps.
