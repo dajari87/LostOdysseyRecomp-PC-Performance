@@ -10,7 +10,7 @@
 #include <sstream>
 #include <vector>
 
-#include "install/import_game.h"
+#include "install/installer_ui.h"
 #include "install/prepare_content.h"
 #include "os/user_paths.h"
 #include "gpu/shader/resource_cpx_index_sha256.h"
@@ -251,10 +251,9 @@ void WriteDiscFiles(const std::filesystem::path& dir, uint32_t disc, bool includ
     }
 }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-// A complete synthetic disc, including a resource above the 4 GiB boundary.
+// A complete synthetic disc, optionally with a resource above the 4 GiB boundary.
 // Sparse padding exercises 64-bit ISO reads without real game data or a large copy.
-void WriteLinuxTestIso(const std::filesystem::path& path)
+void WriteTestIso(const std::filesystem::path& path, bool above4GiB = true)
 {
     constexpr uint64_t sector = 2048;
     std::vector<std::pair<std::string, std::vector<uint8_t>>> files{
@@ -286,7 +285,7 @@ void WriteLinuxTestIso(const std::filesystem::path& path)
             directory[offset + 2] = static_cast<uint8_t>(next / 4);
             directory[offset + 3] = static_cast<uint8_t>((next / 4) >> 8);
         }
-        const uint32_t fileSector = i + 1 == files.size() ? 4ULL * 1024 * 1024 * 1024 / sector + 1 : 34 + i;
+        const uint32_t fileSector = above4GiB && i + 1 == files.size() ? 4ULL * 1024 * 1024 * 1024 / sector + 1 : 34 + i;
         le32(directory.data() + offset + 4, fileSector);
         le32(directory.data() + offset + 8, data.size());
         directory[offset + 13] = static_cast<uint8_t>(name.size());
@@ -300,6 +299,8 @@ void WriteLinuxTestIso(const std::filesystem::path& path)
     out.close();
     Require(static_cast<bool>(out), "could not write synthetic ISO");
 }
+
+#if defined(__linux__) && !defined(__ANDROID__)
 
 // Run only inside an isolated Linux root with /home -> /var/home, e.g. bwrap.
 // The ordinary test suite never changes the machine's /home layout.
@@ -316,7 +317,7 @@ void RunLinuxHomeTest()
     } cleanup{root};
     fs::create_directories(root / "source");
     const auto iso = root / "source" / "disc1.iso";
-    WriteLinuxTestIso(iso);
+    WriteTestIso(iso);
     const auto scan = install::ScanContent(iso);
     Require(scan.discs.size() == 1, "synthetic ISO under /home did not scan");
     const auto canonicalRoot = fs::canonical(root);
@@ -357,7 +358,7 @@ void RunLinuxHomeTest()
     Require(slotRejected, "linked disc slot was accepted");
     std::cout << "[PASS] arbitrary links, linked slots and canonical/alias overlap remain rejected" << std::endl;
     fs::create_directories("/run/user/1000/doc/test-id");
-    WriteLinuxTestIso("/run/user/1000/doc/test-id/disc1.iso");
+    WriteTestIso("/run/user/1000/doc/test-id/disc1.iso");
     const auto portalScan = install::ScanContent("/run/user/1000/doc/test-id/disc1.iso");
     Require(portalScan.discs.size() == 1 &&
             install::InstallContent(portalScan, canonicalRoot / "portal-game").discs == std::vector<int>{1},
@@ -729,6 +730,63 @@ void RunGameDataSharingProbeTest()
 }
 
 // Discs next to a folder with more files than the scan limit are still found (#747).
+void RunNestedDestinationTest()
+{
+    const auto root = std::filesystem::temp_directory_path() /
+        ("lo-nested-install-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+    } cleanup{root};
+    std::filesystem::create_directories(root);
+    const auto iso = root / "disc1.iso";
+    const auto game = root / "game";
+    WriteTestIso(iso, false);
+    install::InstallContent(install::ScanContent(iso), game);
+    WriteDiscFiles(root / "second", 2);
+    const auto scan = install::ScanContent(std::vector<std::filesystem::path>{root}, {}, game);
+    Require(scan.discs.size() == 2 && scan.discs[0].path == iso && scan.discs[0].alreadyInstalled &&
+            !scan.discs[1].alreadyInstalled, "expected the original ISO and new Disc 2");
+    install::InstallerSessionState review;
+    review.FinishScan(scan);
+    const auto added = install::InstallContent(review.SelectedContent(), game);
+    Require(added.discs == std::vector<int>{2} && std::filesystem::exists(game / "disc1/default.xex"),
+            "expected Disc 2 to be added alongside Disc 1");
+    const std::vector<std::filesystem::path> separate{iso, root / "second"};
+    review.FinishScan(install::ScanContent(separate, {}, game));
+    Require(!review.CanImport(), "installed discs were selected when scanning separate sources");
+    Require(review.ToggleSelection(0) && review.SelectedContent().discs.at(0).disc == 1,
+            "an explicit Disc 1 reinstall should remain available");
+    review.FinishScan(install::ScanContent(separate, {}, root / "new-game"));
+    Require(review.SelectedContent().discs.size() == 2, "new destination inherited installed status");
+
+    const auto checkReplacement = [&](const std::vector<uint8_t>& bytes) {
+        std::ofstream out(game / "disc1/default.xex", std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        out.close();
+        Require(static_cast<bool>(out), "failed to write test XEX");
+        review.FinishScan(install::ScanContent(separate, {}, game));
+        const auto selected = review.SelectedContent();
+        Require(selected.discs.size() == 1 && selected.discs.front().disc == 1,
+                "an invalid or mismatched installed disc hid the replacement");
+    };
+    checkReplacement({1, 2, 3});
+    checkReplacement(MakeXex(2, 0x0EF8CEA8));
+    checkReplacement(MakeXex(1, 0x368DE6DD, 3, 3));
+    auto wrongTitle = MakeXex();
+    wrongTitle[44] = 0;
+    checkReplacement(wrongTitle);
+
+    std::filesystem::copy_file(iso, root / "another.iso");
+    try { install::ScanContent(std::vector<std::filesystem::path>{root}, {}, game); }
+    catch (const install::Error& error)
+    {
+        Require(std::string(error.what()).starts_with("Found multiple sources for Disc 1"), error.what());
+        return;
+    }
+    throw std::runtime_error("accepted duplicate external ISOs");
+}
+
 void RunScanLimitTest()
 {
     const auto root = std::filesystem::temp_directory_path() /
@@ -994,9 +1052,14 @@ int main(int argc, char** argv)
         try { RunDlcIoTest(); return 0; }
         catch (const std::exception& error) { std::cerr << error.what() << std::endl; return 1; }
     }
+    if (argc > 1 && std::string(argv[1]) == "--nested")
+    {
+        try { RunNestedDestinationTest(); return 0; }
+        catch (const std::exception& error) { std::cerr << error.what() << std::endl; return 1; }
+    }
     if (argc > 1 && std::string(argv[1]) == "--shared")
     {
-        try { RunScanLimitTest(); RunCompactionEstimateTest(); RunGameDataSharingProbeTest(); RunSharedArchiveTest(); return 0; }
+        try { RunNestedDestinationTest(); RunScanLimitTest(); RunCompactionEstimateTest(); RunGameDataSharingProbeTest(); RunSharedArchiveTest(); return 0; }
         catch (const std::exception& error) { std::cerr << error.what() << std::endl; return 1; }
     }
     if (argc > 1 && std::string(argv[1]) == "--prepare-content-test")

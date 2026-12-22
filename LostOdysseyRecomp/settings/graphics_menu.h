@@ -94,6 +94,7 @@ inline void ApplyPreset(Config& config, Preset preset)
     config.internalResolution = 720;
     config.frameRate = 30;
     config.dynamicShadows = low ? 0 : 1;
+    config.fullCharacterDetail = false;
     config.motionBlur = !low;
     config.depthOfFieldPercent = low ? 0 : 100;
     config.bloom = !low;

@@ -186,19 +186,20 @@ enum class GraphicsRow : int
     MotionBlur = 22,
     SceneFades = 23,
     Culling = 24,
-    ScalingQuality = 25,
-    RgbRange = 26,
-    FrameRate = 27,
-    LoadingTransitions = 28,
-    VariableRefreshRate = 29,
-    PerformanceOverlay = 30,
-    Hdr = 31,
-    HdrPaperWhite = 32, // shown with HDR on
-    HdrPeak = 33, // shown with HDR on
-    HdrCalibration = 34, // opens the HDR peak page; shown with HDR on
-    Brightness = 35, // opens the brightness page
-    Save = 36,
-    Count = 37,
+    FullCharacterDetail = 25,
+    ScalingQuality = 26,
+    RgbRange = 27,
+    FrameRate = 28,
+    LoadingTransitions = 29,
+    VariableRefreshRate = 30,
+    PerformanceOverlay = 31,
+    Hdr = 32,
+    HdrPaperWhite = 33, // shown with HDR on
+    HdrPeak = 34, // shown with HDR on
+    HdrCalibration = 35, // opens the HDR peak page; shown with HDR on
+    Brightness = 36, // opens the brightness page
+    Save = 37,
+    Count = 38,
 };
 inline constexpr int MenuTabWidth = 640 / MenuTabCount;
 // Mods page (System → Mods): a list page in the tab layout. A row with a detail

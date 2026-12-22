@@ -162,6 +162,7 @@ struct UIState : InstallerSessionState
 
     // Scan result
     std::filesystem::path selectedSource;
+    std::vector<std::filesystem::path> scanSources;
     std::atomic<bool> isScanning{ false };
     int reviewSelectedIndex = 0;
     int reviewScrollOffset = 0;
@@ -403,17 +404,18 @@ InstallerResult ShowInstallerUI(const std::filesystem::path& executableDirectory
         state.isScanning = true;
         state.cancelRequested = false;
         // Several picked disc images share a folder; the review names that.
+        state.scanSources = srcPaths;
         state.selectedSource = srcPaths.size() == 1 ? srcPaths.front() : srcPaths.front().parent_path();
         state.BeginScan();
 
         if (workerThread.joinable()) workerThread.join();
 
-        workerThread = std::thread([&state, srcPaths]() {
+        workerThread = std::thread([&state, srcPaths, destination = state.selectedDest]() {
             UIState::WorkerEvent event;
             try
             {
                 event.type = UIState::WorkerEvent::Type::ScanFinished;
-                event.scan = ScanContent(srcPaths, [&state] { return state.cancelRequested.load(); });
+                event.scan = ScanContent(srcPaths, [&state] { return state.cancelRequested.load(); }, destination);
             }
             catch (const Error& err)
             {
@@ -563,10 +565,9 @@ InstallerResult ShowInstallerUI(const std::filesystem::path& executableDirectory
         }
         cancelNewFolder();
         state.currentDestBrowse = created.path;
-        state.selectedDest = created.path;
         state.destFocusOnRoots = false;
         refreshDestList();
-        state.destStatus = "Folder created and selected. Select this destination to continue.";
+        state.destStatus = "Folder created. Select this destination to continue.";
         state.destStatusError = false;
     };
 
@@ -697,7 +698,15 @@ InstallerResult ShowInstallerUI(const std::filesystem::path& executableDirectory
 
     auto handleSelectCurrent = [&]() {
         if (state.isScanning.load() || state.isImporting.load()) return;
-        if (state.screen == ScreenState::BrowseSource)
+        if (state.screen == ScreenState::Complete)
+        {
+            state.BeginScan();
+            state.reviewScrollOffset = 0;
+            state.importError.clear();
+            refreshSourceList();
+            state.screen = ScreenState::BrowseSource;
+        }
+        else if (state.screen == ScreenState::BrowseSource)
         {
             startScan({state.currentSourceBrowse});
             state.screen = ScreenState::ReviewDiscs;
@@ -705,7 +714,11 @@ InstallerResult ShowInstallerUI(const std::filesystem::path& executableDirectory
         }
         else if (state.screen == ScreenState::BrowseDest)
         {
-            state.selectedDest = state.currentDestBrowse;
+            if (state.selectedDest != state.currentDestBrowse)
+            {
+                state.selectedDest = state.currentDestBrowse;
+                startScan(state.scanSources);
+            }
             state.screen = ScreenState::ReviewDiscs;
         }
     };
@@ -1140,7 +1153,15 @@ InstallerResult ShowInstallerUI(const std::filesystem::path& executableDirectory
                             }
                         }
                     }
-                    else if (state.screen == ScreenState::Complete || state.screen == ScreenState::Error)
+                    else if (state.screen == ScreenState::Complete)
+                    {
+                        if (my >= curBodyY + 220 && my < curBodyY + 264)
+                        {
+                            if (mx >= 40 && mx < 320) handleSelectCurrent();
+                            else if (mx >= 340 && mx < 500) handleAction();
+                        }
+                    }
+                    else if (state.screen == ScreenState::Error)
                     {
                         handleAction();
                     }
@@ -1289,6 +1310,8 @@ InstallerResult ShowInstallerUI(const std::filesystem::path& executableDirectory
         else if (state.screen == ScreenState::Complete)
         {
             buttonPrompt(chipX, chipY, "A", "Finish", COLOR_GREEN);
+            chipX += 110;
+            buttonPrompt(chipX, chipY, "X", "Import another disc", COLOR_CYAN);
         }
         else if (state.screen == ScreenState::Error)
         {
@@ -1327,7 +1350,7 @@ InstallerResult ShowInstallerUI(const std::filesystem::path& executableDirectory
         else if (state.screen == ScreenState::Complete)
         {
             ui::DrawString(renderer, kbTextX, kbY,
-                           "[Enter] Finish  [Esc] Exit",
+                           "[Enter] Finish  [F] Import another disc",
                            COLOR_MUTED.r, COLOR_MUTED.g, COLOR_MUTED.b, 255, 0.85f);
         }
         else if (state.screen == ScreenState::Error)
@@ -1565,7 +1588,7 @@ InstallerResult ShowInstallerUI(const std::filesystem::path& executableDirectory
                         ui::DrawString(renderer, 220, rowY, d.edition, secondary.r, secondary.g, secondary.b, 255, 1.0f);
                         ui::DrawString(renderer, 400, rowY, std::to_string(d.files), primary.r, primary.g, primary.b, 255, 1.0f);
                         ui::DrawString(renderer, 500, rowY, FormatBytes(d.bytes), primary.r, primary.g, primary.b, 255, 1.0f);
-                        ui::DrawString(renderer, 650, rowY, d.edition, status.r, status.g, status.b, 255, 1.0f);
+                        ui::DrawString(renderer, 650, rowY, d.alreadyInstalled ? "Already installed" : d.edition, status.r, status.g, status.b, 255, 1.0f);
                     }
                     else
                     {
@@ -1712,12 +1735,10 @@ InstallerResult ShowInstallerUI(const std::filesystem::path& executableDirectory
             ui::DrawString(renderer, 40, bodyY + 170,
                            ui::TruncateTextWidth(pathStatus, cardW - 80, 0.95f),
                            COLOR_MUTED.r, COLOR_MUTED.g, COLOR_MUTED.b, 255, 0.95f);
-            if (playStation)
-            {
-                ui::DrawString(renderer, 40, bodyY + 222, "Press", COLOR_INK.r, COLOR_INK.g, COLOR_INK.b, 255, 1.0f);
-                buttonPrompt(94, bodyY + 219, "A", "or [Enter] to close importer.", COLOR_GREEN);
-            }
-            else ui::DrawString(renderer, 40, bodyY + 220, "Press [A] or [Enter] to close importer.", COLOR_INK.r, COLOR_INK.g, COLOR_INK.b, 255, 1.0f);
+            DrawBevelPanel(renderer, 40, bodyY + 220, 280, 44, COLOR_RAIL);
+            ui::DrawString(renderer, 60, bodyY + 232, "IMPORT ANOTHER DISC", COLOR_CYAN.r, COLOR_CYAN.g, COLOR_CYAN.b, 255, 1.0f);
+            DrawSelectionBar(renderer, 340, bodyY + 220, 160, 44);
+            ui::DrawString(renderer, 382, bodyY + 232, "FINISH", COLOR_SEL_INK.r, COLOR_SEL_INK.g, COLOR_SEL_INK.b, 255, 1.0f);
         }
         else if (state.screen == ScreenState::Error)
         {
@@ -1766,10 +1787,10 @@ InstallerResult ShowInstallerUI(const std::filesystem::path& executableDirectory
     SDL_DestroyWindow(window);
     SDL_Quit();
 
-    result.success = state.installSuccess;
-    result.cancelled = state.userCancelled && !state.installSuccess;
-    result.destination = state.installSuccess ? std::filesystem::path(state.installResult.destination) : state.selectedDest;
-    result.error = state.importError;
+    result.success = !state.lastInstalledDestination.empty();
+    result.cancelled = state.userCancelled && !result.success;
+    result.destination = result.success ? state.lastInstalledDestination : state.selectedDest;
+    if (!result.success) result.error = state.importError;
 
     return result;
 }

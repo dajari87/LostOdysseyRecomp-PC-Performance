@@ -1586,6 +1586,7 @@ void Publish(uint8_t *base, uint32_t config)
         std::vector<std::wstring> cullingChoices;
         for (uint32_t percent = 0; percent <= 200; percent += 10)
             cullingChoices.push_back(std::to_wstring(percent) + L"%");
+        placeGraphics(GraphicsRow::FullCharacterDetail, makeChoices(L"Full character detail", L"角色完整細節", onOff(), edit.fullCharacterDetail ? 0 : 1));
         placeGraphics(GraphicsRow::Culling, makeChoices(L"Culling", L"剔除", std::move(cullingChoices),
                    (std::min(edit.cullingPercent, 200u) + 5) / 10));
 #if LO_PLATFORM_MACOS
@@ -1840,6 +1841,10 @@ void Publish(uint8_t *base, uint32_t config)
         case GraphicsRow::ShadowResolution:
             next.help = Tr(L"Shadow-map resolution multiplier. Higher values need more GPU memory and rendering time. Applies after saving.",
                            L"陰影貼圖解析度倍數。較高倍數需要更多 GPU 記憶體與渲染時間。儲存後套用。");
+            break;
+        case GraphicsRow::FullCharacterDetail:
+            next.help = Tr(L"Full detail for characters and monsters at any distance, so models don't pop. Can lower the frame rate. Applies after saving.",
+                           L"角色與怪物在任何距離都使用最高細節，模型不再突然變化。可能降低影格率。儲存後套用。");
             break;
         case GraphicsRow::DynamicShadows:
             next.help = Tr(L"Character and object shadows. Low keeps only the largest few; Off removes them. Both can raise the frame rate. Applies after saving.",
@@ -3789,6 +3794,9 @@ PPC_FUNC(sub_822F19B0)
             case GraphicsRow::ShadowResolution:
                 edit.shadowResolution = graphics_menu::ShadowResolutions[
                     cycle(graphics_menu::ShadowResolutionChoice(edit), uint32_t(std::size(graphics_menu::ShadowResolutions)))];
+                break;
+            case GraphicsRow::FullCharacterDetail:
+                edit.fullCharacterDetail = !edit.fullCharacterDetail;
                 break;
             case GraphicsRow::DynamicShadows:
                 edit.dynamicShadows = graphics_menu::DynamicShadowsValues[

@@ -13,6 +13,10 @@ namespace updater::shader_pack
 {
 inline constexpr std::string_view ReleaseTag = "shader-packs";
 inline constexpr std::string_view IndexFileName = "index.json";
+// Shaders in the complete packs. The first packs published for the same contract
+// had 183 fewer, which the game then compiled in the middle of a frame. A pack
+// with fewer than this still works, but the player is offered the complete one.
+inline constexpr uint32_t CompletePackRecords = 28687;
 inline constexpr size_t MaxIndexBytes = 1u << 20;
 inline constexpr uint64_t MaxPackBytes = 8ull << 30;
 // The pipeline recipe corpus (gpu/pipeline_cache.h, file version 3) is listed

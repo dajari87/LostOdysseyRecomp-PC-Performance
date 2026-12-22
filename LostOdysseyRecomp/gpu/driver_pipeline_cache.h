@@ -10,7 +10,7 @@ namespace gpu::driver_pipeline_cache
     // About 18 KB per pipeline under vkd3d-proton (1950 recipes: 35 MB); the
     // recipe limit of 16384 would need about 300 MB.
     inline constexpr size_t kMaxBytes = size_t(256) << 20;
-    inline constexpr size_t kWindowsVulkanMaxBytes = size_t(384) << 20;
+    inline constexpr size_t kWindowsVulkanMaxBytes = size_t(512) << 20;
     constexpr size_t WindowsLimit(bool vulkan, bool expanded) noexcept
     {
         return vulkan && expanded ? kWindowsVulkanMaxBytes : kMaxBytes;
@@ -37,10 +37,23 @@ namespace gpu::driver_pipeline_cache
     }
 
     // A cache is written only when it grew since the last load or write and
-    // fits the cap; a larger one stays as it was on disk.
+    // fits the cap; see DiscardOversized for a larger one.
     inline bool ShouldWrite(size_t size, size_t previous, size_t limit = kMaxBytes) noexcept
     {
         return size > previous && size <= limit;
+    }
+
+    // Entries from older builds are never dropped by the driver, so a cache that
+    // was carried over and outgrew the cap can no longer be saved. Removing it lets
+    // the next start build a compact one. A cache that began empty this run stays:
+    // everything in it is in use.
+    inline bool DiscardOversized(const std::filesystem::path& path, bool carriedOver, std::string& error)
+    {
+        if (!carriedOver) return false;
+        std::error_code ec;
+        const bool removed = std::filesystem::remove(path, ec);
+        if (ec) error = ec.message();
+        return removed;
     }
 
     enum class ReadStatus { Missing, Loaded, TooLarge, IoError };

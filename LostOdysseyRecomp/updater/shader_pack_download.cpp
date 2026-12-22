@@ -86,6 +86,7 @@ struct Session
     bool skipped = false;
     bool cancelled = false;
     bool keepsInstalled = false; // a redownload failed beside a working pack
+    bool update = false;         // the installed pack works but lacks shaders
     std::string failure;
     std::string label;
     uint64_t total = 0;
@@ -315,6 +316,19 @@ void Render(Session &session, host_ui::Rasterizer &r)
     {
     case Phase::Offer:
     {
+        if (session.update)
+        {
+            r.DrawString(112, 140, zh ? session.label + " 着色器包有更新。"
+                                      : "An updated " + session.label + " shader bundle is available.", white, 1.2f);
+            r.DrawString(112, 184, zh ? "现在从 GitHub 下载吗？" : "Download it from GitHub now?", white, 1.2f);
+            const int next = DrawWrapped(r, 112, 250, 1056, zh ? "新的着色器包补上了缺少的着色器，减少它们第一次出现时的卡顿。"
+                : "It adds missing shaders, which reduces hitches the first time they appear.", muted);
+            DrawWrapped(r, 112, next + 8, 1056, zh ? "选择跳过后，游戏继续使用现有的着色器包，不会再询问。"
+                : "If you skip, the game keeps using the bundle it already has and will not ask again.", muted);
+            host_ui::DrawButton(r, 866, 618, 140, 46, zh ? L"下载 (A)" : L"Download (A)", session.selected == 0);
+            host_ui::DrawButton(r, 1022, 618, 140, 46, zh ? L"跳过 (B)" : L"Skip (B)", session.selected == 1);
+            break;
+        }
         r.DrawString(112, 140, zh ? "没有找到 " + session.label + " 渲染器的预编译着色器。"
                                   : "No precompiled shaders were found for the " + session.label + " renderer.", white, 1.2f);
         r.DrawString(112, 184, zh ? "现在从 GitHub 下载着色器包吗？"
@@ -383,7 +397,7 @@ std::string PrepareAtStartup(const StartupRequest &request)
     }
     const auto contractHex = xenos::resources::Sha256Hex(contract);
     const auto shortContract = contractHex.substr(0, 16);
-    bool present = false;
+    bool present = false, incomplete = false;
     for (const auto &path : pack::CandidatePaths(*flavor))
     {
         std::error_code error;
@@ -391,7 +405,8 @@ std::string PrepareAtStartup(const StartupRequest &request)
         try
         {
             pack::Reader reader(path, contract, pack::FormatOf(*flavor));
-            if (!request.redownload) return name + " pack present: " + PathUtf8(path);
+            incomplete = reader.Info().records < CompletePackRecords;
+            if (!request.redownload && !incomplete) return name + " pack present: " + PathUtf8(path);
             present = true;
             break;
         }
@@ -405,11 +420,19 @@ std::string PrepareAtStartup(const StartupRequest &request)
     // A requested redownload starts without the offer, like automatic mode, but
     // still shows a failure.
     const bool unasked = automatic || request.redownload;
-    if (!automatic && std::getenv("LO_BACKGROUND")) return name + " pack missing; not offered in a background run";
+    const bool update = present && incomplete && !request.redownload;
+    const std::string state = update ? " pack is an older, smaller one; " : " pack missing; ";
+    // Skipping the update is remembered apart from skipping the pack itself.
+    const auto declineKey = update ? [&] {
+        const auto text = contractHex + "/" + std::to_string(CompletePackRecords);
+        return xenos::resources::Sha256Hex(xenos::resources::Sha256(
+            {reinterpret_cast<const uint8_t *>(text.data()), text.size()}));
+    }() : contractHex;
+    if (!automatic && std::getenv("LO_BACKGROUND")) return name + state + "not offered in a background run";
     const auto directory = pack::InstallDirectory();
     const auto declineRecord = directory / "declined-downloads.txt";
-    if (!unasked && Declined(declineRecord, contractHex))
-        return name + " pack missing; the download was skipped earlier for contract " + shortContract;
+    if (!unasked && Declined(declineRecord, declineKey))
+        return name + state + "the download was skipped earlier for contract " + shortContract;
 
     // A redownload that does not finish leaves the installed pack in place.
     const auto missing = name + (present ? " pack kept, not downloaded again; " : " pack missing; ");
@@ -419,6 +442,7 @@ std::string PrepareAtStartup(const StartupRequest &request)
     session.chinese = request.uiLanguage == 4;
     session.label = std::string(pack::FlavorLabel(*flavor));
     session.keepsInstalled = present;
+    session.update = update;
     InstallResult result;
     std::thread worker;
     const auto start = [&] {
@@ -462,7 +486,7 @@ std::string PrepareAtStartup(const StartupRequest &request)
 
     PromptWindow window;
     const bool visible = !std::getenv("LO_BACKGROUND") && window.Open();
-    if (!visible && !unasked) return name + " pack missing; no window to offer the download";
+    if (!visible && !unasked) return name + state + "no window to offer the download";
     if (unasked)
     {
         session.accepted = true;
@@ -510,11 +534,11 @@ std::string PrepareAtStartup(const StartupRequest &request)
     if (session.skipped)
     {
         std::string recordError;
-        if (!RecordDecline(declineRecord, contractHex, recordError))
-            return name + " pack missing; skipped by the player (" + recordError + ")";
-        return name + " pack missing; skipped by the player for contract " + shortContract;
+        if (!RecordDecline(declineRecord, declineKey, recordError))
+            return name + state + "skipped by the player (" + recordError + ")";
+        return name + state + "skipped by the player for contract " + shortContract;
     }
-    if (!session.accepted) return name + " pack missing; the offer was closed";
+    if (!session.accepted) return name + state + "the offer was closed";
     if (result.cancelled) return missing + "download cancelled";
     if (!result.failure.empty()) return missing + "download failed: " + result.failure;
     return name + (request.redownload ? " pack downloaded again: " : " pack installed: ") +

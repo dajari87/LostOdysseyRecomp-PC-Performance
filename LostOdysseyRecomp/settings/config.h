@@ -143,6 +143,9 @@ struct Config
     // View-frustum culling, 0..200 in steps of 10: 100 retail, lower draws
     // objects at the screen edges longer, higher hides them sooner. Applied live.
     uint32_t cullingPercent = 100;
+    // Characters and monsters at their most detailed model at every distance,
+    // applied live (patches/character_detail.cpp). Off is retail.
+    bool fullCharacterDetail = false;
     gpu::upscaling::Upscaler upscaler = gpu::upscaling::Upscaler::Off;
     gpu::upscaling::DlssQuality dlssQuality = gpu::upscaling::DlssQuality::Quality;
     uint32_t dlssModel = 0; // DLSS SR model (render preset): 0 M, 1 L, 2 K. Applied after saving.

@@ -244,6 +244,8 @@ Config Read()
             value.sceneFades = number == 1;
         else if (key == "dynamic_shadows" && number <= 2)
             value.dynamicShadows = number;
+        else if (key == "full_character_detail" && number <= 1)
+            value.fullCharacterDetail = number == 1;
         else if (key == "culling")
             value.cullingPercent = number;
         else if (key == "vibration")
@@ -508,6 +510,7 @@ static bool WriteConfig(const Config &value)
            << "\nscene_fades=" << (value.sceneFades ? 1 : 0)
            << "\ndynamic_shadows=" << value.dynamicShadows
            << "\nculling=" << value.cullingPercent
+           << "\nfull_character_detail=" << (value.fullCharacterDetail ? 1 : 0)
            << "\nvibration=" << value.vibrationPercent
            << "\nbutton_prompts=" << value.buttonPrompts
            << "\ncontroller_map=" << hid::input_map::FormatController(value.controllerMap)

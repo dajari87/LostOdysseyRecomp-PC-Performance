@@ -107,6 +107,23 @@ int main()
         if (std::string_view(error.what()).find("game-path.txt: denied") == std::string_view::npos) return 32;
     }
 
+    install::InstallerSessionState multi;
+    multi.FinishImport(committed, false, false);
+    multi.BeginScan();
+    install::ContentScan nextDisc;
+    nextDisc.discs.emplace_back().disc = 2;
+    multi.FinishScan(std::move(nextDisc));
+    if (!multi.BeginImport() || multi.SelectedContent().discs.at(0).disc != 2) return 40;
+    multi.FinishImport({}, true, true);
+    if (multi.lastInstalledDestination != committed.destination) return 41;
+    if (!multi.BeginImport()) return 42;
+    multi.FinishImport({}, false, true);
+    if (multi.lastInstalledDestination != committed.destination) return 43;
+    auto second = committed;
+    second.discs = {2};
+    if (!multi.BeginImport() || multi.FinishImport(second, false, false) !=
+        install::InstallerSessionState::ImportOutcome::Complete) return 44;
+
     // SDL_EVENT_QUIT requests cancellation while the worker is still copying. The
     // final joined worker event decides whether it cancelled or committed.
     using Outcome = install::InstallerSessionState::ImportOutcome;

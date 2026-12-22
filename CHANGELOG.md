@@ -1,7 +1,12 @@
 # PC Performance Edition changes
 
-## Unreleased
+## v1.2.3-pc-perf.2
 
+- Disc importer: fixed the "Found multiple sources for Disc 1" error when the install folder sits inside the folder being scanned. Discs that are already installed are now marked and left unticked (upstream PR #830).
+- Added a **Full character detail** option under **Settings > Graphics** (off by default). It keeps characters on their most detailed models, which reduces model pop-in. It may cost some performance.
+- Fixed short freezes the first time some areas, characters and battles appear. The downloadable shader bundle was missing 183 shaders for both Vulkan and Direct3D 12. The game offers the complete bundle at the next start.
+- Fixed the Vulkan shader cache filling up after several updates. Once full, new shaders were no longer saved and had to be prepared again on every launch. A full cache is now replaced with a fresh one, and the size limit is higher.
+- Disc importer: after a successful import you can now choose **Import another disc** and keep the same destination, then **Finish** when you are done.
 - Reduced object and shadow pop-in during movement and camera turns on Windows. The game uses fresher visibility results without adding GPU waits, retaining the smooth performance of deferred occlusion.
 - Restored full graphics safety and compatibility defaults across Vulkan and Direct3D 12 (Vulkan buffer/image bounds protection, full shadow depth/stencil support, standard depth-only framebuffer handling, and upstream Vulkan render-pass synchronization) while preserving performance.
 - Reduced GPU command queue depth to two slots for lower display latency, fresher visibility updates, and up to 256 MiB lower Vulkan VRAM usage, and improved quad/UI rendering efficiency.

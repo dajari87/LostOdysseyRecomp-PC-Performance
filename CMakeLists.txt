@@ -11,6 +11,17 @@ if(CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS LO_MINIMUM_MACOS)
 endif()
 project(LostOdysseyRecomp VERSION 0.1.0 LANGUAGES C CXX)
 include(GNUInstallDirs)
+# Keep the builder's folder names (and user name) out of the compiled binaries.
+set(LO_PATH_PREFIX_MAP "" CACHE STRING "Folder to hide from file paths compiled into the binaries")
+if(LO_PATH_PREFIX_MAP AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set(_lo_map_flag "-ffile-prefix-map=${LO_PATH_PREFIX_MAP}=.")
+    if(MSVC)
+        set(_lo_map_flag "/clang:${_lo_map_flag}")
+    endif()
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:${_lo_map_flag}>")
+endif()
+# For release builds from an exported copy of a commit; empty asks git.
+set(LO_SOURCE_REVISION "" CACHE STRING "Commit to report in the log instead of asking git")
 # Source version, not a release/commit or clean-checkout assertion.
 # Capture before nested projects can replace PROJECT_VERSION in their scope.
 set(LO_SOURCE_VERSION "${PROJECT_VERSION}")

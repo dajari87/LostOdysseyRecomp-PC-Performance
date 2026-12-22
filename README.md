@@ -44,7 +44,8 @@ Run **LostOdysseyRecomp.exe** in a fresh folder to open the disc importer.
 1. Choose **Files** for an ISO, an extracted disc’s `default.xex`, or a Games on Demand header. Choose **Folder** to scan for multiple discs and DLC.
 2. Check the detected edition and disc numbers. Disc 1 is required to start; keep all four discs available for the complete game.
 3. Choose a destination and confirm. The importer remembers a custom location in `game-path.txt`.
-4. To add another disc or DLC later, use **Settings → System → Import discs & DLC**. Keep your originals and back up existing saves before switching builds.
+4. For discs in separate folders, choose **Import another disc** after each import. The destination stays selected. Choose **Finish** when done.
+5. To add another disc or DLC later, use **Settings → System → Import discs & DLC**. Keep your originals and back up existing saves before switching builds.
 
 ## Project origins
 

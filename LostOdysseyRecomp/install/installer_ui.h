@@ -69,6 +69,8 @@ struct InstallerSessionState
     std::string scanError;
     bool userCancelled = false;
     bool installSuccess = false;
+    // Keep the last commit even if a later disc is cancelled or fails.
+    std::filesystem::path lastInstalledDestination;
 
     enum class ImportOutcome { Complete, Cancelled, Failed };
 
@@ -84,6 +86,8 @@ struct InstallerSessionState
     {
         scanResult = std::move(scan);
         selected.assign(ReviewActionStart(scanResult), true);
+        for (size_t i = 0; i < scanResult.discs.size(); ++i)
+            selected[i] = !scanResult.discs[i].alreadyInstalled;
         scanError.clear();
         scanReady = true;
     }
@@ -121,6 +125,7 @@ struct InstallerSessionState
     ImportOutcome FinishImport(const InstallResult& result, bool cancelled, bool failed)
     {
         installSuccess = !failed && !cancelled && ShouldReportImportSuccess(result, true);
+        if (installSuccess) lastInstalledDestination = result.destination;
         userCancelled = !installSuccess && (cancelled || result.cancelled);
         return installSuccess ? ImportOutcome::Complete : userCancelled ? ImportOutcome::Cancelled : ImportOutcome::Failed;
     }

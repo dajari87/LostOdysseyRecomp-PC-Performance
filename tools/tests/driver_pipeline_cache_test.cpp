@@ -48,5 +48,15 @@ int main()
     std::filesystem::remove(path);
     if (dpc::Read(path, read, error) != dpc::ReadStatus::Missing || !read.empty()) return Fail("missing file");
     std::puts("PASS: driver pipeline cache file round trip");
+
+    if (!dpc::Write(path, blob, error)) return Fail(error.c_str());
+    if (dpc::DiscardOversized(path, false, error) || !std::filesystem::exists(path))
+        return Fail("a cache built this run was removed");
+    if (!dpc::DiscardOversized(path, true, error) || std::filesystem::exists(path) || !error.empty())
+        return Fail("an oversized carried-over cache was kept");
+    if (dpc::DiscardOversized(path, true, error) || !error.empty()) return Fail("removing a missing cache");
+    if (dpc::WindowsLimit(true, true) <= dpc::kMaxBytes || dpc::WindowsLimit(false, true) != dpc::kMaxBytes)
+        return Fail("per-backend size cap");
+    std::puts("PASS: an oversized driver pipeline cache is replaced");
     return 0;
 }

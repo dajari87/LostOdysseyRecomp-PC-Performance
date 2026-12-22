@@ -913,6 +913,7 @@ namespace gpu::renderer
             // The driver's own pipeline cache file; empty when disabled.
             std::filesystem::path driverCachePath;
             std::atomic<size_t> driverCacheBytes{0}; // largest size loaded, written or skipped above the cap
+            std::atomic<bool> driverCacheCarriedOver{false}; // loaded from an earlier run and still on disk
             std::future<std::string> driverCacheWrite;
             gpu::pipeline_cache::DriverCacheSave driverSave;
             // Draw-time pipeline creations (misses) of the current frame. A shader is
@@ -6427,6 +6428,7 @@ void main()
                     return "unsupported";
                 if (!data.empty()) state = accepted ? "loaded" : "rejected by the driver, replaced";
                 driverCacheBytes = accepted ? data.size() : 0;
+                driverCacheCarriedOver = accepted;
                 driverCachePath = path;
                 LOG_NOTICE("PC driver cache: status={} bytes={} cap_mib={}", state, data.size(), DriverCacheLimit() >> 20);
                 return fmt::format("{} {} ({} bytes, {:.0f} ms)", name, state, data.size(),
@@ -6453,6 +6455,18 @@ void main()
                 } catch (const std::exception& e) { LOG_WARNING("renderer: driver pipeline cache writer: {}", e.what()); }
             }
 
+            // Over the cap: a cache carried over from earlier runs is removed, so the
+            // next start rebuilds a compact one instead of redoing unsaved work forever.
+            std::string OversizedDriverCache(size_t size, size_t limit)
+            {
+                std::string error;
+                const bool removed = gpu::driver_pipeline_cache::DiscardOversized(driverCachePath,
+                    driverCacheCarriedOver.exchange(false), error);
+                return fmt::format("{} bytes exceed the {} MB cap; {}{}", size, limit >> 20,
+                    removed ? "removed the old file, the next start builds a new one" : "keeping the file",
+                    error.empty() ? error : " (" + error + ")");
+            }
+
             // Any thread: the backends serialize while pipelines are being created.
             std::string WriteDriverPipelineCache()
             {
@@ -6466,7 +6480,7 @@ void main()
                 // before that allocation, especially on memory-limited devices.
                 if (size > limit) {
                     driverCacheBytes = size; // warn again only after it grows further
-                    return fmt::format("{} bytes exceed the {} MB cap; keeping the file", size, limit >> 20);
+                    return OversizedDriverCache(size, limit);
                 }
                 std::vector<uint8_t> data;
                 try {
@@ -6482,7 +6496,7 @@ void main()
                 }
                 if (!dpc::ShouldWrite(data.size(), previous, limit)) {
                     driverCacheBytes = data.size(); // warn again only after it grows further
-                    return fmt::format("{} bytes exceed the {} MB cap; keeping the file", data.size(), limit >> 20);
+                    return OversizedDriverCache(data.size(), limit);
                 }
                 std::string error;
                 if (!dpc::Write(driverCachePath, data, error, limit)) return error;
