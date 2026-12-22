@@ -14,7 +14,7 @@ An unofficial Windows x64 and Linux x64 fork of **[freefrank’s Lost Odyssey Re
 
 ## How the renderer is faster
 
-![Uhra Main Street average FPS and 1% lows for Freefrank v1.2.3 and PC Performance v1.2.3-pc-perf.2](assets/pc-performance/uhra-main-street-ab-benchmark.png)
+![Uhra Main Street average FPS and 1% lows for Freefrank v1.2.3 and PC Performance v1.2.3-pc-perf.2](assets/pc-performance/uhra-v1.2.3-pc-perf.2.png)
 
 | Renderer | Windows release | Average FPS | 1% low FPS | Mean GPU time | Longest frame |
 | --- | --- | ---: | ---: | ---: | ---: |
